@@ -24,7 +24,9 @@ class Settings(BaseSettings):
     # rollback de emergência.
     legacy_catalog_write_enabled: bool = False
     # Canonical normalizer (docs/canonical): nothing in the app reads it unless this is on.
-    canonical_enabled: bool = False
+    # On by default: the post-collection job (enqueue_post_collection) normalizes
+    # and projects each network's new versions automatically.
+    canonical_enabled: bool = True
     # Preço que a fonte parou de confirmar não é preço: some da tela depois de N dias.
     price_expiry_days: int = 7
     price_expiry_cron: str = "30 5 * * *"
