@@ -200,6 +200,86 @@ def score_candidate(
     return max(0, min(100, int(round(score))))
 
 
+def _group_member_products(
+    db: Session,
+    identity_keys: list[str],
+) -> dict[str, list[dict[str, Any]]]:
+    """Fetch individual active products inside each candidate canonical group.
+
+    Returns detailed per-product metadata (source_product_id, exact store name,
+    brand, GTIN, department, size/unit, price, unit price) so reviewers can
+    decide whether the whole group matches or only one specific product does.
+    """
+    if not identity_keys:
+        return {}
+    rows = db.execute(
+        text(
+            """
+            SELECT DISTINCT ON (sl.identity_key, sl.source_product_id)
+                   sl.identity_key,
+                   sl.source_product_id,
+                   sl.product_external_id,
+                   sl.retailer_slug,
+                   sl.retailer_name,
+                   sl.store_name,
+                   sl.product_name,
+                   sl.product_brand,
+                   sl.product_gtin,
+                   sl.department,
+                   sl.effective_price_cents,
+                   sl.comparison_quantity,
+                   sl.comparison_unit,
+                   sl.unit_price_micros
+              FROM store_listings sl
+             WHERE sl.active
+               AND sl.effective_price_cents IS NOT NULL
+               AND (sl.store_region_bucket IS NULL OR sl.store_region_bucket <> 'fora')
+               AND sl.identity_key = ANY(:keys)
+             ORDER BY sl.identity_key, sl.source_product_id, sl.effective_price_cents ASC
+            """
+        ),
+        {"keys": identity_keys},
+    ).mappings().all()
+
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        ik = row["identity_key"]
+        if not ik:
+            continue
+        unit_name, unit_val = _unit_label(row["unit_price_micros"], row["comparison_unit"])
+        grouped.setdefault(ik, []).append(
+            {
+                "source_product_id": int(row["source_product_id"]),
+                "external_id": row["product_external_id"] or "",
+                "retailer_slug": row["retailer_slug"] or "",
+                "retailer": row["retailer_name"] or row["retailer_slug"] or "",
+                "store": row["store_name"] or "",
+                "product_name": row["product_name"] or "",
+                "brand": row["product_brand"] or "",
+                "gtin": row["product_gtin"] or "",
+                "department": row["department"] or "Outros",
+                "price": float(Decimal(row["effective_price_cents"]) / 100)
+                if row["effective_price_cents"] is not None
+                else None,
+                "comparison_quantity": float(row["comparison_quantity"])
+                if row["comparison_quantity"] is not None
+                else None,
+                "base_unit": row["comparison_unit"],
+                "unit": unit_name,
+                "unit_price": unit_val,
+            }
+        )
+    for items in grouped.values():
+        items.sort(
+            key=lambda m: (
+                m["unit_price"] if m["unit_price"] is not None else 1e12,
+                m["price"] if m["price"] is not None else 1e12,
+                m["retailer"],
+            )
+        )
+    return grouped
+
+
 def _attach_suggestions(
     db: Session,
     orphans: list[dict[str, Any]],
@@ -329,9 +409,24 @@ def _attach_suggestions(
                 "min_unit_price": c["min_unit_price"],
                 "is_gtin": c["is_gtin"],
                 "already_in_retailer": bool(o_slug and o_slug in c["retailer_slugs"]),
+                "members": [],
             }
             for sc, _ret, c in scored[:top_k]
         ]
+
+    sugg_keys = sorted(
+        {
+            s["identity_key"]
+            for o in orphans
+            for s in (o.get("suggestions") or [])
+            if s.get("identity_key")
+        }
+    )
+    if sugg_keys:
+        members_by_key = _group_member_products(db, sugg_keys)
+        for orphan in orphans:
+            for s in orphan.get("suggestions") or []:
+                s["members"] = members_by_key.get(s["identity_key"], [])
 
 
 def orphan_products(
@@ -402,6 +497,7 @@ def orphan_products(
             WITH dedup AS (
                 SELECT DISTINCT ON (sl.source_product_id)
                        sl.source_product_id,
+                       sl.product_external_id,
                        sl.id AS listing_id,
                        sl.identity_key,
                        sl.canonical_name,
@@ -453,6 +549,7 @@ def orphan_products(
         items.append(
             {
                 "source_product_id": int(row["source_product_id"]),
+                "external_id": row["product_external_id"] or "",
                 "listing_id": int(row["listing_id"]),
                 "identity_key": row["identity_key"],
                 "canonical_name": row["canonical_name"] or row["product_name"] or row["identity_key"],
@@ -567,11 +664,13 @@ def search_link_targets(
 
     target_keys = sorted({row["identity_key"] for row in rows if row["identity_key"]})
     members_map = _group_retailer_members(db, target_keys, kind="sku")
+    products_map = _group_member_products(db, target_keys)
 
     results = []
     for row in rows:
         unit_name, min_val = _unit_label(row["min_unit_price_micros"], row["comparison_unit"])
         members = members_map.get(row["identity_key"], [])
+        products = products_map.get(row["identity_key"], [])
         results.append(
             {
                 "identity_key": row["identity_key"],
@@ -582,6 +681,7 @@ def search_link_targets(
                 "coverage_group": row["coverage_group"] or "—",
                 "retailers": max(int(row["retailers"]), len(members)),
                 "retailer_members": members,
+                "members": products,
                 "offers": int(row["offers"]),
                 "is_gtin": (row["identity_key"] or "").startswith("gtin:"),
                 "unit": unit_name,

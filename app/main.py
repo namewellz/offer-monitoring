@@ -30,6 +30,7 @@ from app.canonical.coverage import (
     search_link_targets as canonical_search_link_targets,
 )
 from app.canonical.overrides import (
+    link_isolated_pair as canonical_link_isolated_pair,
     list_overrides as canonical_list_overrides,
     revoke_override as canonical_revoke_override,
     search_source_products as canonical_search_source_products,
@@ -1725,6 +1726,25 @@ def canonical_api_upsert_overrides_batch(payload: dict, db: Session = Depends(ge
     items = payload.get("items")
     try:
         result = canonical_upsert_overrides_batch(db, items if isinstance(items, list) else [])
+    except ValueError as exc:
+        raise HTTPException(400, detail=str(exc)) from exc
+    with _VIEWS_LOCK:
+        _VIEWS_CACHE.pop("canonical_stats", None)
+        _VIEWS_CACHE.pop("coverage_scoreboard", None)
+    return result
+
+
+@app.post("/canonical/api/overrides/pair")
+def canonical_api_link_isolated_pair(payload: dict, db: Session = Depends(get_db)):
+    try:
+        result = canonical_link_isolated_pair(
+            db,
+            orphan_source_product_id=payload.get("orphan_source_product_id"),
+            target_source_product_id=payload.get("target_source_product_id"),
+            target_name=payload.get("target_name"),
+            target_department=payload.get("target_department"),
+            note=payload.get("note"),
+        )
     except ValueError as exc:
         raise HTTPException(400, detail=str(exc)) from exc
     with _VIEWS_LOCK:

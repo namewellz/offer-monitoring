@@ -253,6 +253,94 @@ def upsert_overrides_batch(
     }
 
 
+def link_isolated_pair(
+    db: Session,
+    *,
+    orphan_source_product_id: int,
+    target_source_product_id: int,
+    target_name: str | None = None,
+    target_department: str | None = None,
+    note: str | None = None,
+    reproject: bool = True,
+) -> dict[str, Any]:
+    """Link an orphan product exclusively to ONE specific product from another retailer.
+
+    Used when a candidate group has 2+ products and only one of them actually matches
+    the orphan: both products receive locked overrides pointing to a clean shared
+    ``manual:...`` key, leaving all other members of the candidate group untouched.
+    """
+    try:
+        sp_a = int(orphan_source_product_id)
+        sp_b = int(target_source_product_id)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("source_product_id inválido") from exc
+    if sp_a <= 0 or sp_b <= 0 or sp_a == sp_b:
+        raise ValueError("selecione dois produtos distintos para vincular")
+
+    meta_rows = db.execute(
+        text(
+            """
+            SELECT DISTINCT ON (sl.source_product_id)
+                   sl.source_product_id,
+                   sl.product_name,
+                   sl.canonical_name,
+                   sl.retailer_name,
+                   sl.department
+              FROM store_listings sl
+             WHERE sl.active
+               AND sl.source_product_id = ANY(:ids)
+             ORDER BY sl.source_product_id, sl.effective_price_cents ASC NULLS LAST
+            """
+        ),
+        {"ids": [sp_a, sp_b]},
+    ).mappings().all()
+    by_id = {int(r["source_product_id"]): r for r in meta_rows}
+    if sp_a not in by_id or sp_b not in by_id:
+        raise ValueError("um dos produtos selecionados não está ativo no catálogo")
+
+    chosen_name = (
+        (target_name or "").strip()
+        or (by_id[sp_b]["product_name"] or "").strip()
+        or (by_id[sp_a]["product_name"] or "").strip()
+    )
+    slug = slugify_key(chosen_name)[:60] or "produto"
+    lo, hi = (sp_a, sp_b) if sp_a < sp_b else (sp_b, sp_a)
+    target_key = f"manual:{slug}-{lo}-{hi}"
+
+    ret_a = by_id[sp_a]["retailer_name"] or f"sp#{sp_a}"
+    ret_b = by_id[sp_b]["retailer_name"] or f"sp#{sp_b}"
+    final_note = (note or "").strip() or f"vínculo isolado {ret_a} + {ret_b}"
+
+    payloads = [
+        {
+            "scope_type": "source_product",
+            "source_product_id": sp_a,
+            "override_kind": "sku",
+            "target_key": target_key,
+            "target_name": chosen_name,
+            "target_department": target_department,
+            "note": final_note,
+            "locked": True,
+        },
+        {
+            "scope_type": "source_product",
+            "source_product_id": sp_b,
+            "override_kind": "sku",
+            "target_key": target_key,
+            "target_name": chosen_name,
+            "target_department": target_department,
+            "note": final_note,
+            "locked": True,
+        },
+    ]
+    result = upsert_overrides_batch(db, payloads, reproject=reproject)
+    return result | {
+        "target_key": target_key,
+        "target_name": chosen_name,
+        "retailers": [ret_a, ret_b],
+    }
+
+
 def revoke_override(
     db: Session, override_id: int, *, reproject: bool = True
 ) -> dict[str, Any] | None:

@@ -100,10 +100,24 @@ _CANON_CSS = """
 .cov-item.linked{background:#f0faf4;border-color:#9bd5b6}
 .cov-orphan-title{font-size:15px;font-weight:750;margin:6px 0 4px;line-height:1.35}
 .cov-sugg-list{display:flex;flex-direction:column;gap:8px}
-.cov-sugg{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 12px;
- border:1px solid #e6ede9;border-radius:11px;background:#fafcfb}
+.cov-sugg{display:flex;flex-direction:column;gap:8px;padding:10px 12px;
+ border:1px solid #e6ede9;border-radius:12px;background:#fafcfb}
+.cov-sugg-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
 .cov-sugg-main{min-width:0;flex:1}
-.cov-sugg-name{font-size:13px;font-weight:700;line-height:1.3}
+.cov-sugg-name{font-size:13.5px;font-weight:750;line-height:1.3}
+.cov-sugg-name a{color:var(--ink);text-decoration:none}
+.cov-sugg-name a:hover{color:var(--green);text-decoration:underline}
+.cov-members{display:flex;flex-direction:column;gap:5px;padding-top:6px;border-top:1px dashed #e1e9e4}
+.cov-member-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;
+ border-radius:9px;background:#fff;border:1px solid #e8efeb}
+.cov-member-info{min-width:0;flex:1;font-size:12px;line-height:1.35}
+.cov-member-title{font-weight:700;color:var(--ink)}
+.cov-member-meta{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:2px;color:var(--muted);font-size:11.5px}
+.cov-solo-btn{flex:none;height:28px;padding:0 9px;border:1px solid #a7dfbf;border-radius:8px;
+ background:#f0faf4;color:#0f5c41;font-size:11.5px;font-weight:750;cursor:pointer;white-space:nowrap}
+.cov-solo-btn:hover{background:var(--green);color:#fff;border-color:var(--green)}
+.cov-solo-btn:disabled{opacity:.55;cursor:wait}
+.cov-dept-diff{background:#fef3c7;color:#92400e;padding:1px 6px;border-radius:99px;font-size:10.5px;font-weight:750}
 .cov-score{display:inline-flex;padding:2px 7px;border-radius:99px;font-size:11px;font-weight:800}
 .cov-score.hi{background:#eaf9f1;color:#067647}
 .cov-score.mid{background:#fef3c7;color:#92400e}
@@ -1389,6 +1403,13 @@ def render_coverage_page(
         size_txt = _quantity(item["comparison_quantity"], item["base_unit"])
         price_txt = _brl(item["price"])
         unit_txt = _unit_price(item["unit_price"], item["unit"])
+        orphan_dept = item["department"] or ""
+        brand_badge = (
+            f'<span class="cn-badge src">Marca: {escape(item["brand"])}</span>'
+            if item.get("brand")
+            else ""
+        )
+        ext_txt = f' · cód. {escape(item["external_id"])}' if item.get("external_id") else ""
 
         suggs_html = []
         for s in item.get("suggestions") or []:
@@ -1397,8 +1418,72 @@ def render_coverage_page(
             s_gtin = '<span class="cn-badge gtin">GTIN</span>' if s.get("is_gtin") else ""
             s_unit = _unit_price(s["min_unit_price"], s["unit"])
             s_key_q = quote(s["identity_key"], safe="")
+            members = s.get("members") or []
+            multi_members = len(members) >= 2
+            grp_btn_label = f"🔒 Vincular ao grupo ({len(members)})" if multi_members else "🔒 Vincular"
+
+            def _render_member_row(
+                m: dict[str, Any],
+                *,
+                o_dept: str = orphan_dept,
+                o_sp_id: int = sp_id,
+                is_multi: bool = multi_members,
+            ) -> str:
+                m_size = _quantity(m.get("comparison_quantity"), m.get("base_unit"))
+                m_price = _brl(m.get("price"))
+                m_unit = _unit_price(m.get("unit_price"), m.get("unit"))
+                m_bits = [f'<strong class="price">{m_price}</strong>']
+                if m_unit != "—":
+                    m_bits.append(f"({m_unit})")
+                if m_size != "—":
+                    m_bits.append(escape(m_size))
+                if m.get("brand"):
+                    m_bits.append(f'Marca: {escape(m["brand"])}')
+                if m.get("gtin"):
+                    m_bits.append(f'EAN {escape(m["gtin"])}')
+                m_dept = m.get("department") or ""
+                if m_dept and o_dept and m_dept != o_dept:
+                    m_bits.append(f'<span class="cov-dept-diff">{escape(m_dept)}</span>')
+                elif m_dept:
+                    m_bits.append(escape(m_dept))
+                solo_btn = (
+                    f'<button type="button" class="cov-solo-btn" '
+                    f'title="Vincular apenas com {escape(m["retailer"])} (cria grupo limpo sem os demais mercados)" '
+                    f'data-sp="{o_sp_id}" '
+                    f'data-target-sp="{m["source_product_id"]}" '
+                    f'data-target-name="{escape(m["product_name"])}" '
+                    f'data-target-retailer="{escape(m["retailer"])}">'
+                    f"🔒 Só com este</button>"
+                    if is_multi
+                    else ""
+                )
+                return (
+                    f'<div class="cov-member-row">'
+                    f'<div class="cov-member-info">'
+                    f'<span class="ov-ret-pill">{escape(m["retailer"])}</span> '
+                    f'<span class="cov-member-title">{escape(m["product_name"])}</span>'
+                    f'<div class="cov-member-meta">{" · ".join(m_bits)}</div>'
+                    f"</div>{solo_btn}</div>"
+                )
+
+            if members:
+                visible_rows = "".join(_render_member_row(m) for m in members[:4])
+                extra_rows = ""
+                if len(members) > 4:
+                    more_html = "".join(_render_member_row(m) for m in members[4:])
+                    extra_rows = (
+                        f'<details style="margin-top:2px"><summary class="muted" '
+                        f'style="cursor:pointer;font-size:11.5px;font-weight:700">'
+                        f"ver +{len(members) - 4} produto(s) neste grupo</summary>"
+                        f'<div style="display:flex;flex-direction:column;gap:5px;margin-top:5px">{more_html}</div></details>'
+                    )
+                members_block = f'<div class="cov-members">{visible_rows}{extra_rows}</div>'
+            else:
+                members_block = ""
+
             suggs_html.append(
                 f'<div class="cov-sugg">'
+                f'<div class="cov-sugg-head">'
                 f'<div class="cov-sugg-main">'
                 f'<div class="cov-sugg-name"><a href="/canonical/{s_key_q}" target="_blank">'
                 f'{escape(s["canonical_name"])}</a></div>'
@@ -1410,8 +1495,10 @@ def render_coverage_page(
                 f'<button type="button" class="cov-link-btn" '
                 f'data-sp="{sp_id}" '
                 f'data-target-key="{escape(s["identity_key"])}" '
-                f'data-target-name="{escape(s["canonical_name"])}">'
-                f"🔒 Vincular</button></div>"
+                f'data-target-name="{escape(s["canonical_name"])}" '
+                f'data-orig-label="{escape(grp_btn_label)}">'
+                f"{grp_btn_label}</button></div>"
+                f"{members_block}</div>"
             )
 
         sugg_block = (
@@ -1427,12 +1514,12 @@ def render_coverage_page(
             f'<span class="pill">{escape(item["retailer"])}</span>'
             f'<span class="cn-badge src">{escape(item["department"])}</span>'
             f'<span class="cn-badge src">{escape(item["coverage_group"])}</span>'
-            f"{gtin_html}{ref_html}</div>"
+            f"{brand_badge}{gtin_html}{ref_html}</div>"
             f'<div class="cov-orphan-title">{escape(item["product_name"])}</div>'
             f'<div class="cn-sub">'
             f'<strong class="price">{price_txt}</strong>'
             f'<small class="muted">({unit_txt} · {escape(size_txt)})</small>'
-            f'<small class="muted">· {escape(item["store"])}</small>'
+            f'<small class="muted">· {escape(item["store"])}{ext_txt}</small>'
             f'· <a href="/canonical/{ik_q}" style="color:var(--green);font-size:12px;font-weight:700">ver detalhe →</a>'
             f"</div>"
             f'<div class="cov-done"></div>'
@@ -1534,7 +1621,7 @@ Mostrando <strong>{_br_int(len(items))}</strong> de <strong>{_br_int(total_orpha
       done.style.display = 'flex';
       done.innerHTML =
         '<span>🔒 Vinculado permanentemente a <strong>' + esc(targetName) + '</strong></span>' +
-        '<button type="button" class="cn-btn-danger cov-undo" data-oid="' + out.id + '">Desfazer</button>';
+        '<button type="button" class="cn-btn-danger cov-undo" data-oids="' + out.id + '">Desfazer</button>';
       btn.textContent = '✓ Vinculado';
       if (lockCountEl) {{
         const cur = parseInt((lockCountEl.textContent || '0').replace(/\\./g, ''), 10) || 0;
@@ -1547,21 +1634,111 @@ Mostrando <strong>{_br_int(len(items))}</strong> de <strong>{_br_int(total_orpha
     }}
   }}
 
-  async function undoLink(card, oid) {{
-    const res = await fetch('/canonical/api/overrides/' + oid, {{ method: 'DELETE' }});
-    if (!res.ok) {{ alert('Falha ao desfazer'); return; }}
+  async function linkIsolatedPair(card, btn, targetSpId, targetName, targetRetailer) {{
+    const spId = Number(card.dataset.sp);
+    btn.disabled = true;
+    const orig = btn.textContent;
+    btn.textContent = 'Salvando…';
+    try {{
+      const res = await fetch('/canonical/api/overrides/pair', {{
+        method: 'POST',
+        headers: {{'Content-Type': 'application/json'}},
+        body: JSON.stringify({{
+          orphan_source_product_id: spId,
+          target_source_product_id: Number(targetSpId),
+          target_name: targetName,
+          note: 'vínculo isolado via /canonical/coverage'
+        }})
+      }});
+      const out = await res.json();
+      if (!res.ok) {{
+        alert(out.detail || 'Erro ao vincular apenas com este produto');
+        btn.disabled = false;
+        btn.textContent = orig;
+        return;
+      }}
+      card.classList.add('linked');
+      const done = card.querySelector('.cov-done');
+      done.style.display = 'flex';
+      const idsAttr = (out.ids || []).join(',');
+      const href = '/canonical/' + encodeURIComponent(out.target_key || '');
+      done.innerHTML =
+        '<span>🔒 Vinculado <strong>só com ' + esc(targetRetailer) + '</strong> · ' + esc(out.target_name || targetName) +
+        ' <a href="' + href + '" target="_blank" style="color:var(--green);margin-left:4px">ver grupo →</a></span>' +
+        '<button type="button" class="cn-btn-danger cov-undo" data-oids="' + esc(idsAttr) + '">Desfazer</button>';
+      btn.textContent = '✓ Vinculado';
+      if (lockCountEl) {{
+        const cur = parseInt((lockCountEl.textContent || '0').replace(/\\./g, ''), 10) || 0;
+        const inc = (out.ids || []).length || 2;
+        lockCountEl.textContent = (cur + inc).toLocaleString('pt-BR');
+      }}
+    }} catch (e) {{
+      alert('Falha de rede ao vincular');
+      btn.disabled = false;
+      btn.textContent = orig;
+    }}
+  }}
+
+  async function undoLink(card, oidsStr) {{
+    const ids = String(oidsStr || '').split(',').map(s => s.trim()).filter(Boolean);
+    if (!ids.length) return;
+    for (const oid of ids) {{
+      const res = await fetch('/canonical/api/overrides/' + oid, {{ method: 'DELETE' }});
+      if (!res.ok) {{ alert('Falha ao desfazer'); return; }}
+    }}
     card.classList.remove('linked');
     const done = card.querySelector('.cov-done');
     done.style.display = 'none';
     done.innerHTML = '';
     card.querySelectorAll('.cov-link-btn').forEach(b => {{
       b.disabled = false;
-      b.textContent = '🔒 Vincular';
+      b.textContent = b.dataset.origLabel || '🔒 Vincular';
+    }});
+    card.querySelectorAll('.cov-solo-btn').forEach(b => {{
+      b.disabled = false;
+      b.textContent = '🔒 Só com este';
     }});
     if (lockCountEl) {{
       const cur = parseInt((lockCountEl.textContent || '1').replace(/\\./g, ''), 10) || 1;
-      lockCountEl.textContent = Math.max(0, cur - 1).toLocaleString('pt-BR');
+      lockCountEl.textContent = Math.max(0, cur - ids.length).toLocaleString('pt-BR');
     }}
+  }}
+
+  function fmtQty(qty, baseUnit) {{
+    if (qty == null || !baseUnit) return '';
+    const v = Number(qty);
+    if (baseUnit === 'g') return v >= 1000 ? ((v / 1000).toFixed(2).replace(/\\.?0+$/, '').replace('.', ',') + ' kg') : (Math.round(v) + ' g');
+    if (baseUnit === 'ml') return v >= 1000 ? ((v / 1000).toFixed(2).replace(/\\.?0+$/, '').replace('.', ',') + ' L') : (Math.round(v) + ' ml');
+    return v === 1 ? '1 un' : (v.toFixed(0) + ' un');
+  }}
+
+  function renderMemberRowHtml(card, m, multi) {{
+    const orphanDept = card.dataset.dept || '';
+    const bits = ['<strong class="price">' + brl(m.price) + '</strong>'];
+    if (m.unit_price != null && m.unit) bits.push('(' + brl(m.unit_price) + '/' + esc(m.unit) + ')');
+    const sz = fmtQty(m.comparison_quantity, m.base_unit);
+    if (sz) bits.push(esc(sz));
+    if (m.brand) bits.push('Marca: ' + esc(m.brand));
+    if (m.gtin) bits.push('EAN ' + esc(m.gtin));
+    if (m.department) {{
+      bits.push(orphanDept && m.department !== orphanDept
+        ? ('<span class="cov-dept-diff">' + esc(m.department) + '</span>')
+        : esc(m.department));
+    }}
+    const soloBtn = multi
+      ? ('<button type="button" class="cov-solo-btn" ' +
+          'title="Vincular apenas com ' + esc(m.retailer) + ' (cria grupo limpo sem os demais mercados)" ' +
+          'data-sp="' + esc(card.dataset.sp) + '" ' +
+          'data-target-sp="' + esc(m.source_product_id) + '" ' +
+          'data-target-name="' + esc(m.product_name) + '" ' +
+          'data-target-retailer="' + esc(m.retailer) + '">🔒 Só com este</button>')
+      : '';
+    return '<div class="cov-member-row">' +
+      '<div class="cov-member-info">' +
+        '<span class="ov-ret-pill">' + esc(m.retailer) + '</span> ' +
+        '<span class="cov-member-title">' + esc(m.product_name) + '</span>' +
+        '<div class="cov-member-meta">' + bits.join(' · ') + '</div>' +
+      '</div>' + soloBtn + '</div>';
   }}
 
   async function runTargetSearch(card) {{
@@ -1592,25 +1769,38 @@ Mostrando <strong>{_br_int(len(items))}</strong> de <strong>{_br_int(total_orpha
       box.innerHTML = targets.map(t => {{
         const gtin = t.is_gtin ? '<span class="cn-badge gtin">GTIN</span>' : '';
         const unitStr = t.min_unit_price != null ? (brl(t.min_unit_price) + '/' + esc(t.unit)) : brl(t.min_price);
-        const members = t.retailer_members || [];
-        const retInfo = members.length
-          ? (members.length + (members.length === 1 ? ' mercado' : ' mercados'))
+        const prods = t.members || [];
+        const multi = prods.length >= 2;
+        const retInfo = prods.length
+          ? (prods.length + (prods.length === 1 ? ' produto' : ' produtos'))
           : (t.retailers > 1 ? (t.retailers + ' redes') : esc(t.sample_retailer));
-        const pills = members.length
-          ? ('<div class="ov-ret-pills">' + members.map(m => '<span class="ov-ret-pill">' + esc(m.retailer) + '</span>').join('') + '</div>')
+        const grpLabel = multi ? ('🔒 Vincular ao grupo (' + prods.length + ')') : '🔒 Vincular';
+        const membersHtml = prods.length
+          ? ('<div class="cov-members">' +
+              prods.slice(0, 4).map(m => renderMemberRowHtml(card, m, multi)).join('') +
+              (prods.length > 4
+                ? ('<details style="margin-top:2px"><summary class="muted" style="cursor:pointer;font-size:11.5px;font-weight:700">ver +' +
+                   (prods.length - 4) + ' produto(s) neste grupo</summary><div style="display:flex;flex-direction:column;gap:5px;margin-top:5px">' +
+                   prods.slice(4).map(m => renderMemberRowHtml(card, m, multi)).join('') + '</div></details>')
+                : '') +
+             '</div>')
           : '';
+        const href = '/canonical/' + encodeURIComponent(t.identity_key || '');
         return '<div class="cov-sugg">' +
-          '<div class="cov-sugg-main">' +
-            '<div class="cov-sugg-name">' + esc(t.canonical_name) + '</div>' +
-            '<div class="cn-sub">' + gtin +
-              '<small class="muted">' + retInfo + ' · ' + unitStr + ' · ' + esc(t.sample_name) + '</small>' +
-            '</div>' + pills +
-          '</div>' +
-          '<button type="button" class="cov-link-btn" ' +
-            'data-sp="' + esc(card.dataset.sp) + '" ' +
-            'data-target-key="' + esc(t.identity_key) + '" ' +
-            'data-target-name="' + esc(t.canonical_name) + '">🔒 Vincular</button>' +
-        '</div>';
+          '<div class="cov-sugg-head">' +
+            '<div class="cov-sugg-main">' +
+              '<div class="cov-sugg-name"><a href="' + href + '" target="_blank">' + esc(t.canonical_name) + '</a></div>' +
+              '<div class="cn-sub">' + gtin +
+                '<span class="cn-badge src">' + esc(t.department || '') + '</span>' +
+                '<small class="muted">' + retInfo + ' · a partir de ' + unitStr + '</small>' +
+              '</div>' +
+            '</div>' +
+            '<button type="button" class="cov-link-btn" ' +
+              'data-sp="' + esc(card.dataset.sp) + '" ' +
+              'data-target-key="' + esc(t.identity_key) + '" ' +
+              'data-target-name="' + esc(t.canonical_name) + '" ' +
+              'data-orig-label="' + esc(grpLabel) + '">' + grpLabel + '</button>' +
+          '</div>' + membersHtml + '</div>';
       }}).join('');
     }} catch (e) {{
       box.innerHTML = '<small class="muted">Erro na busca.</small>';
@@ -1624,9 +1814,21 @@ Mostrando <strong>{_br_int(len(items))}</strong> de <strong>{_br_int(total_orpha
       linkPermanent(card, linkBtn, linkBtn.dataset.targetKey, linkBtn.dataset.targetName);
       return;
     }}
+    const soloBtn = ev.target.closest('button.cov-solo-btn');
+    if (soloBtn) {{
+      const card = soloBtn.closest('.cov-item');
+      linkIsolatedPair(
+        card,
+        soloBtn,
+        soloBtn.dataset.targetSp,
+        soloBtn.dataset.targetName,
+        soloBtn.dataset.targetRetailer
+      );
+      return;
+    }}
     const undoBtn = ev.target.closest('button.cov-undo');
     if (undoBtn) {{
-      undoLink(undoBtn.closest('.cov-item'), undoBtn.dataset.oid);
+      undoLink(undoBtn.closest('.cov-item'), undoBtn.dataset.oids || undoBtn.dataset.oid);
       return;
     }}
     const goBtn = ev.target.closest('button.cov-target-go');

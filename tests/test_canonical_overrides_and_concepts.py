@@ -481,12 +481,46 @@ def test_render_coverage_page_includes_scoreboard_filters_and_target_picker() ->
                             "identity_key": "gtin:7896045506873",
                             "canonical_name": "Cerveja Sleek Heineken 350 ml",
                             "department": "Bebidas",
-                            "retailers": 8,
-                            "offers": 20,
+                            "retailers": 2,
+                            "offers": 4,
                             "unit": "L",
                             "min_unit_price": 13.97,
                             "is_gtin": True,
                             "already_in_retailer": False,
+                            "members": [
+                                {
+                                    "source_product_id": 201,
+                                    "external_id": "AR-1",
+                                    "retailer_slug": "arena-atacado",
+                                    "retailer": "Arena Atacado",
+                                    "store": "Arena",
+                                    "product_name": "Cerveja Heineken Lata Sleek 350ml",
+                                    "brand": "Heineken",
+                                    "gtin": "7896045506873",
+                                    "department": "Bebidas",
+                                    "price": 4.89,
+                                    "comparison_quantity": 350.0,
+                                    "base_unit": "ml",
+                                    "unit": "L",
+                                    "unit_price": 13.97,
+                                },
+                                {
+                                    "source_product_id": 202,
+                                    "external_id": "SV-2",
+                                    "retailer_slug": "sao-vicente",
+                                    "retailer": "São Vicente",
+                                    "store": "São Vicente",
+                                    "product_name": "Cerveja Heineken Zero 350ml",
+                                    "brand": "Heineken",
+                                    "gtin": "",
+                                    "department": "Mercearia",
+                                    "price": 5.19,
+                                    "comparison_quantity": 350.0,
+                                    "base_unit": "ml",
+                                    "unit": "L",
+                                    "unit_price": 14.83,
+                                },
+                            ],
                         }
                     ],
                 }
@@ -500,6 +534,22 @@ def test_render_coverage_page_includes_scoreboard_filters_and_target_picker() ->
     )
     assert "Cobertura &amp; Órfãos" in html
     assert "GoodBom" in html
-    assert "🔒 Vincular" in html
+    assert "🔒 Vincular ao grupo (2)" in html
+    assert "🔒 Só com este" in html
+    assert "Cerveja Heineken Lata Sleek 350ml" in html
+    assert "Cerveja Heineken Zero 350ml" in html
+    assert "cov-dept-diff" in html
+    assert "/canonical/api/overrides/pair" in html
     assert "cov-target-ret" in html
     assert "/canonical/api/coverage/targets" in html
+
+
+def test_link_isolated_pair_rejects_same_or_invalid_ids() -> None:
+    import pytest
+
+    from app.canonical.overrides import link_isolated_pair
+
+    with pytest.raises(ValueError, match="distintos"):
+        link_isolated_pair(None, orphan_source_product_id=10, target_source_product_id=10)
+    with pytest.raises(ValueError, match="inválido"):
+        link_isolated_pair(None, orphan_source_product_id="abc", target_source_product_id=10)
