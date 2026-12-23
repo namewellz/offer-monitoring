@@ -357,8 +357,13 @@ def search_source_products(
     ).mappings().all()
 
     results = []
+    identity_keys = sorted({row["identity_key"] for row in rows if row["identity_key"]})
+    members_map = _group_retailer_members(db, identity_keys, kind="sku")
+
     for row in rows:
         unit_name, unit_val = _unit_label(row["unit_price_micros"], row["comparison_unit"])
+        ik = row["identity_key"] or ""
+        members = members_map.get(ik, [])
         results.append(
             {
                 "source_product_id": int(row["source_product_id"]),
@@ -380,13 +385,67 @@ def search_source_products(
                 if row["comparison_quantity"] is not None
                 else None,
                 "base_unit": row["comparison_unit"],
-                "identity_key": row["identity_key"] or "",
-                "is_gtin": (row["identity_key"] or "").startswith("gtin:"),
+                "identity_key": ik,
+                "is_gtin": ik.startswith("gtin:"),
                 "identity_locked": bool(row["identity_locked"]),
-                "retailers": int(row["retailers"]),
+                "retailers": max(int(row["retailers"]), len(members)),
+                "group_retailers": members,
             }
         )
     return results
+
+
+def _group_retailer_members(
+    db: Session,
+    keys: list[str],
+    *,
+    kind: str = "sku",
+) -> dict[str, list[dict[str, Any]]]:
+    """Return active distinct retailers (with best price/unit price) per SKU or concept key."""
+    if not keys:
+        return {}
+    from app.catalog.v2.canonical_read import _unit_label
+
+    col = "sl.concept_key" if kind == "concept" else "sl.identity_key"
+    rows = db.execute(
+        text(
+            f"""
+            SELECT {col} AS grp_key,
+                   sl.retailer_slug,
+                   sl.retailer_name,
+                   min(sl.effective_price_cents) AS min_price_cents,
+                   min(sl.unit_price_micros) AS min_unit_price_micros,
+                   max(sl.comparison_unit) AS comparison_unit
+              FROM store_listings sl
+             WHERE sl.active
+               AND sl.effective_price_cents IS NOT NULL
+               AND (sl.store_region_bucket IS NULL OR sl.store_region_bucket <> 'fora')
+               AND {col} = ANY(:keys)
+             GROUP BY {col}, sl.retailer_slug, sl.retailer_name
+             ORDER BY {col}, min(sl.unit_price_micros) ASC NULLS LAST, sl.retailer_name ASC
+            """
+        ),
+        {"keys": keys},
+    ).mappings().all()
+
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        gk = row["grp_key"]
+        if not gk:
+            continue
+        unit_name, unit_val = _unit_label(row["min_unit_price_micros"], row["comparison_unit"])
+        grouped.setdefault(gk, []).append(
+            {
+                "retailer_slug": row["retailer_slug"] or "",
+                "retailer": row["retailer_name"] or row["retailer_slug"] or "",
+                "min_price": float(Decimal(row["min_price_cents"]) / 100)
+                if row["min_price_cents"] is not None
+                else None,
+                "min_unit_price": unit_val,
+                "unit": unit_name,
+            }
+        )
+    return grouped
 
 
 def list_overrides(
@@ -433,6 +492,13 @@ def list_overrides(
                 "source_external_id": mr["external_id"] or "",
             }
 
+    sku_keys = sorted({r.target_key for r in rows if r.override_kind == "sku" and r.target_key})
+    concept_keys = sorted(
+        {r.target_key for r in rows if r.override_kind == "concept" and r.target_key}
+    )
+    sku_members = _group_retailer_members(db, sku_keys, kind="sku")
+    concept_members = _group_retailer_members(db, concept_keys, kind="concept")
+
     q = (query or "").strip().casefold()
     results = []
     for row in rows:
@@ -443,6 +509,12 @@ def list_overrides(
             item.setdefault("source_retailer", "")
             item.setdefault("source_product_name", "")
             item.setdefault("source_external_id", "")
+        members = (
+            concept_members.get(row.target_key, [])
+            if row.override_kind == "concept"
+            else sku_members.get(row.target_key, [])
+        )
+        item["target_retailers"] = members
         if q:
             hay = " ".join(
                 str(v or "")
@@ -454,6 +526,7 @@ def list_overrides(
                     item["source_product_name"],
                     item["source_retailer"],
                     item["note"],
+                    " ".join(m["retailer"] for m in members),
                 )
             ).casefold()
             if q not in hay:

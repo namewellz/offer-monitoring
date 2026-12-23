@@ -563,9 +563,15 @@ def search_link_targets(
         params,
     ).mappings().all()
 
+    from app.canonical.overrides import _group_retailer_members
+
+    target_keys = sorted({row["identity_key"] for row in rows if row["identity_key"]})
+    members_map = _group_retailer_members(db, target_keys, kind="sku")
+
     results = []
     for row in rows:
         unit_name, min_val = _unit_label(row["min_unit_price_micros"], row["comparison_unit"])
+        members = members_map.get(row["identity_key"], [])
         results.append(
             {
                 "identity_key": row["identity_key"],
@@ -574,7 +580,8 @@ def search_link_targets(
                 "sample_retailer": row["sample_retailer"] or "",
                 "department": row["department"] or "Outros",
                 "coverage_group": row["coverage_group"] or "—",
-                "retailers": int(row["retailers"]),
+                "retailers": max(int(row["retailers"]), len(members)),
+                "retailer_members": members,
                 "offers": int(row["offers"]),
                 "is_gtin": (row["identity_key"] or "").startswith("gtin:"),
                 "unit": unit_name,

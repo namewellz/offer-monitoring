@@ -140,6 +140,14 @@ _CANON_CSS = """
 .ov-kind-tabs{display:inline-flex;gap:4px;padding:3px;border:1px solid var(--line);border-radius:10px;background:#fff;margin-bottom:10px}
 .ov-kind-tabs button{border:0;background:transparent;padding:6px 12px;border-radius:7px;font-size:12px;font-weight:750;color:var(--muted);cursor:pointer}
 .ov-kind-tabs button.active{background:var(--green);color:#fff}
+.ov-ret-pills{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.ov-ret-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:99px;
+ background:#f0f7f3;border:1px solid #d5e6dc;font-size:11px;font-weight:700;color:#145c42;white-space:nowrap}
+.ov-ret-pill small{font-weight:500;color:#486358}
+.ov-tip{margin-top:10px;padding:10px 12px;border-radius:11px;background:#f4f9f6;border:1px solid #d9ebe0;
+ font-size:12.5px;color:#27463a;line-height:1.45}
+.ov-warn{margin-top:6px;padding:8px 10px;border-radius:9px;background:#fef3c7;border:1px solid #f5d08a;
+ color:#854d0e;font-size:12px;font-weight:650}
 @media(max-width:920px){.cov-item,.ov-ab{grid-template-columns:1fr}}
 """
 
@@ -739,17 +747,50 @@ def render_overrides_page(
             if item.get("comparison_quantity")
             else "—"
         )
+        t_members = item.get("target_retailers") or []
+        if t_members:
+            member_pills = "".join(
+                '<span class="ov-ret-pill">'
+                + escape(m["retailer"])
+                + (
+                    f' <small>{_brl(m["min_unit_price"])}/{escape(m["unit"])}</small>'
+                    if m.get("min_unit_price") is not None and m.get("unit")
+                    else (
+                        f' <small>{_brl(m["min_price"])}</small>'
+                        if m.get("min_price") is not None
+                        else ""
+                    )
+                )
+                + "</span>"
+                for m in t_members
+            )
+            member_names_attr = " · ".join(m["retailer"] for m in t_members)
+            members_html = (
+                f'<div class="ov-ret-pills">{member_pills}</div>'
+                f'<div class="cn-sub"><small class="muted">{len(t_members)} '
+                f'{"mercado neste grupo" if len(t_members) == 1 else "mercados neste grupo"}'
+                f' · <code>{escape(item["target_key"])}</code></small></div>'
+            )
+        else:
+            member_names_attr = ""
+            members_html = f'<div class="cn-sub"><code>{escape(item["target_key"])}</code></div>'
         rows.append(
             f"<tr>"
             f'<td data-label="Tipo">{kind_badge}</td>'
             f'<td data-label="Produto de origem">{scope_desc}</td>'
             f'<td data-label="Vinculado a"><a href="{target_href}"><strong>{escape(item["target_name"])}</strong></a>'
-            f'<div class="cn-sub"><code>{escape(item["target_key"])}</code></div></td>'
+            f"{members_html}</td>"
             f'<td data-label="Depto">{escape(item["target_department"] or "—")}</td>'
             f'<td data-label="Medida">{escape(unit_info)}</td>'
             f'<td data-label="Nota">{escape(item["note"] or "—")}</td>'
-            f'<td data-label="Ação"><button type="button" class="cn-btn-danger" '
-            f'data-revoke="{item["id"]}">Revogar</button></td></tr>'
+            f'<td data-label="Ação"><div style="display:flex;gap:6px;flex-wrap:wrap">'
+            f'<button type="button" class="cn-btn-sec" style="height:32px;font-size:11.5px" '
+            f'data-add-key="{escape(item["target_key"])}" '
+            f'data-add-name="{escape(item["target_name"])}" '
+            f'data-add-kind="{escape(item["override_kind"])}" '
+            f'data-add-members="{escape(member_names_attr)}">+ Adicionar mercados</button>'
+            f'<button type="button" class="cn-btn-danger" '
+            f'data-revoke="{item["id"]}">Revogar</button></div></td></tr>'
         )
     empty = (
         '<tr class="empty"><td colspan="7"><div class="empty-state">'
@@ -774,6 +815,9 @@ Por trás, o sistema grava automaticamente o <code>source_product_id</code> (có
 <button type="button" class="active" data-kind="sku">Mesmo produto (SKU exato)</button>
 <button type="button" data-kind="concept">Mesmo conceito (R$/kg · R$/L)</button>
 </div>
+</div>
+<div class="ov-tip">
+<strong>Como juntar vários mercados de uma vez:</strong> no <strong>Lado 1</strong>, troque o filtro de supermercado e vá clicando em <strong>+ Adicionar</strong> em cada rede (ex.: Dalben + Arena + Savegnago). Depois escolha o grupo no <strong>Lado 2</strong> (onde aparecem os mercados que já estão dentro dele) — ou clique em <strong>⚡ Unificar selecionados entre si</strong>. Para somar mais redes a um vínculo já salvo, clique em <strong>+ Adicionar mercados</strong> na tabela abaixo.
 </div>
 
 <div class="ov-ab">
@@ -905,11 +949,49 @@ Modo avançado (vincular por chave canônica / corrigir unidade ou peso manualme
     }});
   }}
 
+  function renderMemberPills(members) {{
+    if (!members || !members.length) return '';
+    return '<div class="ov-ret-pills">' + members.map(m => {{
+      const pTxt = m.min_unit_price != null && m.unit
+        ? (brl(m.min_unit_price) + '/' + esc(m.unit))
+        : (m.min_price != null ? brl(m.min_price) : '');
+      return '<span class="ov-ret-pill">' + esc(m.retailer) + (pTxt ? ' <small>' + pTxt + '</small>' : '') + '</span>';
+    }}).join('') + '</div>';
+  }}
+
+  function setMode(nextMode) {{
+    mode = nextMode;
+    document.querySelectorAll('.ov-kind-tabs button').forEach(b => b.classList.toggle('active', b.dataset.kind === mode));
+    document.getElementById('b-sku-box').style.display = mode === 'sku' ? 'block' : 'none';
+    document.getElementById('b-concept-box').style.display = mode === 'concept' ? 'block' : 'none';
+    document.getElementById('title-b').textContent = mode === 'sku'
+      ? '2. Produto equivalente de destino (com filtro por rede)'
+      : '2. Conceito comparável (R$/kg · R$/L)';
+  }}
+
+  function renderChosenB() {{
+    const cb = document.getElementById('chosen-b');
+    if (!selB) {{
+      cb.style.display = 'none';
+      cb.innerHTML = '';
+      return;
+    }}
+    cb.style.display = 'block';
+    const pills = renderMemberPills(selB.members || []);
+    const metaTxt = selB.meta ? (' <small class="muted">(' + esc(selB.meta) + ')</small>') : '';
+    cb.innerHTML = '✓ Destino: <strong>' + esc(selB.target_name) + '</strong>' + metaTxt + pills;
+  }}
+
   function refreshSummary() {{
     const preview = document.getElementById('ab-preview');
     const saveBtn = document.getElementById('ab-save');
     const mergeBtn = document.getElementById('ab-merge-self');
     const items = [...selMap.values()];
+    const lockedItems = items.filter(p => p.identity_locked);
+    const lockWarn = lockedItems.length
+      ? '<div class="ov-warn">⚠️ ' + esc(lockedItems.map(p => p.retailer + ' · ' + p.product_name).join(', ')) +
+        ' já possui vínculo manual. Salvar agora vai mover esse item para o novo destino (para somar novos mercados ao grupo dele, clique em <strong>+ Adicionar mercados</strong> na tabela abaixo).</div>'
+      : '';
     mergeBtn.style.display = (mode === 'sku' && items.length >= 2) ? 'inline-flex' : 'none';
     if (items.length && selB) {{
       const leftTxt = items.length === 1
@@ -919,7 +1001,8 @@ Modo avançado (vincular por chave canônica / corrigir unidade ou peso manualme
         leftTxt +
         ' <span style="color:var(--green);font-weight:900">⟶</span> ' +
         '<strong>' + esc(selB.target_name) + '</strong>' +
-        (mode === 'sku' ? ' <small class="muted">(' + esc(selB.meta || '') + ')</small>' : ' <span class="cn-badge lock">Conceito</span>');
+        (mode === 'sku' ? ' <small class="muted">(' + esc(selB.meta || '') + ')</small>' : ' <span class="cn-badge lock">Conceito</span>') +
+        lockWarn;
       saveBtn.disabled = false;
       saveBtn.textContent = items.length > 1
         ? ('🔒 Vincular ' + items.length + ' produtos permanentemente')
@@ -927,7 +1010,8 @@ Modo avançado (vincular por chave canônica / corrigir unidade ou peso manualme
     }} else if (items.length) {{
       preview.innerHTML = '<strong>' + items.length + (items.length === 1 ? ' produto selecionado' : ' produtos selecionados') +
         '</strong> — escolha o <strong>Destino 2</strong> ao lado' +
-        (mode === 'sku' && items.length >= 2 ? ' (ou clique em <strong>Unificar selecionados entre si</strong>).' : '.');
+        (mode === 'sku' && items.length >= 2 ? ' (ou clique em <strong>Unificar selecionados entre si</strong>).' : '.') +
+        lockWarn;
       saveBtn.disabled = true;
       saveBtn.textContent = '🔒 Vincular permanentemente';
     }} else {{
@@ -957,26 +1041,19 @@ Modo avançado (vincular por chave canônica / corrigir unidade ou peso manualme
     selB = {{
       target_key: anchor.identity_key,
       target_name: anchor.canonical_name || anchor.product_name,
-      meta: anchor.retailer + (anchor.is_gtin ? ' · GTIN' : '')
+      meta: anchor.retailer + (anchor.is_gtin ? ' · GTIN' : ''),
+      members: anchor.group_retailers || []
     }};
-    const cb = document.getElementById('chosen-b');
-    cb.style.display = 'block';
-    cb.innerHTML = '✓ Destino (âncora): <strong>' + esc(selB.target_name) + '</strong> <small class="muted">(' + esc(selB.meta) + ')</small>';
+    renderChosenB();
     renderChosenA();
     refreshSummary();
   }});
 
   document.querySelectorAll('.ov-kind-tabs button').forEach(btn => {{
     btn.addEventListener('click', () => {{
-      mode = btn.dataset.kind;
-      document.querySelectorAll('.ov-kind-tabs button').forEach(b => b.classList.toggle('active', b === btn));
-      document.getElementById('b-sku-box').style.display = mode === 'sku' ? 'block' : 'none';
-      document.getElementById('b-concept-box').style.display = mode === 'concept' ? 'block' : 'none';
-      document.getElementById('title-b').textContent = mode === 'sku'
-        ? '2. Produto equivalente de destino (com filtro por rede)'
-        : '2. Conceito comparável (R$/kg · R$/L)';
+      setMode(btn.dataset.kind);
       selB = null;
-      document.getElementById('chosen-b').style.display = 'none';
+      renderChosenB();
       refreshSummary();
     }});
   }});
@@ -1004,11 +1081,17 @@ Modo avançado (vincular por chave canônica / corrigir unidade ou peso manualme
       b.dataset.sp = String(p.source_product_id);
       b.className = 'ov-opt' + (selMap.has(p.source_product_id) ? ' selected' : '');
       const unitStr = p.unit_price != null ? (brl(p.unit_price) + '/' + esc(p.unit)) : brl(p.price);
+      const lockBadge = p.identity_locked ? '<span class="cn-badge lock">🔒 já vinculado</span>' : '';
+      const otherMembers = (p.group_retailers || []).filter(m => m.retailer_slug !== p.retailer_slug);
+      const groupHtml = otherMembers.length
+        ? ('<div class="ov-ret-pills"><small class="muted">Já junto com:</small>' +
+           otherMembers.map(m => '<span class="ov-ret-pill">' + esc(m.retailer) + '</span>').join('') + '</div>')
+        : '';
       b.innerHTML =
         '<div><strong>' + esc(p.product_name) + '</strong>' +
-        '<div class="cn-sub"><span class="pill">' + esc(p.retailer) + '</span>' +
+        '<div class="cn-sub"><span class="pill">' + esc(p.retailer) + '</span>' + lockBadge +
         '<small class="muted">' + esc(p.department) + ' · ' + brl(p.price) + ' (' + unitStr + ') · ' +
-        (p.retailers === 1 ? 'órfão' : (p.retailers + ' redes')) + '</small></div></div>' +
+        (p.retailers === 1 ? 'órfão' : (p.retailers + ' redes')) + '</small></div>' + groupHtml + '</div>' +
         '<span class="cn-badge src">' + (selMap.has(p.source_product_id) ? '✓ Na lista' : '+ Adicionar') + '</span>';
       b.addEventListener('click', () => {{
         if (selMap.has(p.source_product_id)) {{
@@ -1048,19 +1131,21 @@ Modo avançado (vincular por chave canônica / corrigir unidade ou peso manualme
       b.className = 'ov-opt' + (selB && selB.target_key === t.identity_key ? ' selected' : '');
       const gtin = t.is_gtin ? '<span class="cn-badge gtin">GTIN</span>' : '';
       const unitStr = t.min_unit_price != null ? (brl(t.min_unit_price) + '/' + esc(t.unit)) : brl(t.min_price);
-      const retInfo = t.retailers > 1 ? (t.retailers + ' redes') : esc(t.sample_retailer);
+      const members = t.retailer_members || [];
+      const retInfo = members.length
+        ? (members.length + (members.length === 1 ? ' mercado' : ' mercados'))
+        : (t.retailers > 1 ? (t.retailers + ' redes') : esc(t.sample_retailer));
       b.innerHTML =
         '<div><strong>' + esc(t.canonical_name) + '</strong>' +
         '<div class="cn-sub">' + gtin +
-        '<small class="muted">' + retInfo + ' · ' + unitStr + ' · ' + esc(t.sample_name) + '</small></div></div>' +
+        '<small class="muted">' + retInfo + ' · ' + unitStr + ' · ' + esc(t.sample_name) + '</small></div>' +
+        renderMemberPills(members) + '</div>' +
         '<span class="cn-badge src">Selecionar</span>';
       b.addEventListener('click', () => {{
-        selB = {{ target_key: t.identity_key, target_name: t.canonical_name, meta: retInfo }};
+        selB = {{ target_key: t.identity_key, target_name: t.canonical_name, meta: retInfo, members }};
         box.querySelectorAll('.ov-opt').forEach(el => el.classList.remove('selected'));
         b.classList.add('selected');
-        const cb = document.getElementById('chosen-b');
-        cb.style.display = 'block';
-        cb.innerHTML = '✓ Destino: <strong>' + esc(t.canonical_name) + '</strong> <small class="muted">(' + retInfo + ')</small>';
+        renderChosenB();
         refreshSummary();
       }});
       box.appendChild(b);
@@ -1079,12 +1164,10 @@ Modo avançado (vincular por chave canônica / corrigir unidade ou peso manualme
     const items = data.results || [];
     box.innerHTML = '';
     const pickConcept = (key, name, btn) => {{
-      selB = {{ target_key: key, target_name: name, meta: 'Conceito' }};
+      selB = {{ target_key: key, target_name: name, meta: 'Conceito', members: [] }};
       box.querySelectorAll('.ov-opt').forEach(el => el.classList.remove('selected'));
       btn.classList.add('selected');
-      const cb = document.getElementById('chosen-b');
-      cb.style.display = 'block';
-      cb.innerHTML = '✓ Conceito: <strong>' + esc(name) + '</strong>';
+      renderChosenB();
       refreshSummary();
     }};
     for (const c of items) {{
@@ -1183,6 +1266,23 @@ Modo avançado (vincular por chave canônica / corrigir unidade ou peso manualme
     }}
   }});
   document.getElementById('ov-list').addEventListener('click', async function(ev) {{
+    const addBtn = ev.target.closest('button[data-add-key]');
+    if (addBtn) {{
+      const kind = addBtn.dataset.addKind || 'sku';
+      setMode(kind);
+      const memNames = (addBtn.dataset.addMembers || '').split(' · ').filter(Boolean);
+      selB = {{
+        target_key: addBtn.dataset.addKey,
+        target_name: addBtn.dataset.addName,
+        meta: memNames.length ? (memNames.length + ' mercados já no grupo') : (kind === 'concept' ? 'Conceito' : 'SKU'),
+        members: memNames.map(name => ({{ retailer: name }}))
+      }};
+      renderChosenB();
+      refreshSummary();
+      document.getElementById('pane-a').scrollIntoView({{ behavior: 'smooth', block: 'center' }});
+      document.getElementById('q-a').focus();
+      return;
+    }}
     const btn = ev.target.closest('button[data-revoke]');
     if (!btn) return;
     const id = btn.dataset.revoke;
@@ -1492,13 +1592,19 @@ Mostrando <strong>{_br_int(len(items))}</strong> de <strong>{_br_int(total_orpha
       box.innerHTML = targets.map(t => {{
         const gtin = t.is_gtin ? '<span class="cn-badge gtin">GTIN</span>' : '';
         const unitStr = t.min_unit_price != null ? (brl(t.min_unit_price) + '/' + esc(t.unit)) : brl(t.min_price);
-        const retInfo = t.retailers > 1 ? (t.retailers + ' redes') : esc(t.sample_retailer);
+        const members = t.retailer_members || [];
+        const retInfo = members.length
+          ? (members.length + (members.length === 1 ? ' mercado' : ' mercados'))
+          : (t.retailers > 1 ? (t.retailers + ' redes') : esc(t.sample_retailer));
+        const pills = members.length
+          ? ('<div class="ov-ret-pills">' + members.map(m => '<span class="ov-ret-pill">' + esc(m.retailer) + '</span>').join('') + '</div>')
+          : '';
         return '<div class="cov-sugg">' +
           '<div class="cov-sugg-main">' +
             '<div class="cov-sugg-name">' + esc(t.canonical_name) + '</div>' +
             '<div class="cn-sub">' + gtin +
               '<small class="muted">' + retInfo + ' · ' + unitStr + ' · ' + esc(t.sample_name) + '</small>' +
-            '</div>' +
+            '</div>' + pills +
           '</div>' +
           '<button type="button" class="cov-link-btn" ' +
             'data-sp="' + esc(card.dataset.sp) + '" ' +

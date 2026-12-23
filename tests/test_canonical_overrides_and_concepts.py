@@ -351,11 +351,30 @@ def test_rendered_sku_concept_and_override_pages_escape_and_include_controls() -
                 "comparison_unit": "ml",
                 "comparison_quantity": 350.0,
                 "note": "Teste",
+                "target_retailers": [
+                    {
+                        "retailer_slug": "goodbom",
+                        "retailer": "GoodBom",
+                        "min_price": 4.99,
+                        "min_unit_price": 14.26,
+                        "unit": "L",
+                    },
+                    {
+                        "retailer_slug": "atacadao",
+                        "retailer": "Atacadão",
+                        "min_price": 4.49,
+                        "min_unit_price": 12.83,
+                        "unit": "L",
+                    },
+                ],
             }
         ],
         retailers=(("goodbom", "GoodBom"), ("atacadao", "Atacadão")),
     )
     assert "Revogar" in ov_html
+    assert "+ Adicionar mercados" in ov_html
+    assert "2 mercados neste grupo" in ov_html
+    assert "Atacadão" in ov_html
     assert "Cerveja Heineken 350 ml" in ov_html
     assert "Vincular dois produtos pelo nome" in ov_html
     assert "/canonical/api/products/pick" in ov_html
