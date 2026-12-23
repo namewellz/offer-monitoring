@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 
 from app.catalog.taxonomy import canonical_department
 
-NORMALIZER_VERSION = "canon-3.0"
+NORMALIZER_VERSION = "canon-3.1"
 PIPELINE_VERSION = "canonical-v1"
 
 V2_RULES = frozenset({"r1", "r2", "r3", "r4", "r5"})
@@ -361,6 +361,20 @@ MEAT = re.compile(
 EGG_DEPTS = ("Hortifruti", "Frios e Laticínios", "Mercearia", "Padaria", "Outros", "Bazar e Utilidades")
 
 
+@dataclass(frozen=True)
+class BrandDecisions:
+    """Human brand decisions persisted in ``brands``, ``brand_aliases`` and ``invalid_brands``."""
+
+    approved: dict[str, str] = field(default_factory=dict)  # brand_key -> display name
+    aliases: dict[str, str] = field(default_factory=dict)  # alias_key -> target brand_key
+    alias_surfaces: dict[str, str] = field(default_factory=dict)  # " ".join(toks(alias)) -> target brand_key
+    blocked: frozenset[str] = field(default_factory=frozenset)  # blocked brand_keys
+    short_ok: frozenset[str] = field(default_factory=frozenset)  # whitelisted short brand_keys
+
+
+EMPTY_DECISIONS = BrandDecisions()
+
+
 @dataclass
 class BrandDictionary:
     display: dict[str, str]  # brand key -> display name
@@ -369,6 +383,8 @@ class BrandDictionary:
     protected: set[str]
     short_ok: set[str] = field(default_factory=lambda: set(SHORT_OK))
     rules: frozenset[str] = ALL_RULES
+    approved_keys: set[str] = field(default_factory=set)
+    aliases: dict[str, str] = field(default_factory=dict)
     _maxn: int = 1
 
     def __post_init__(self) -> None:
@@ -422,14 +438,26 @@ class SourceRow:
 
 
 def build_dictionary(
-    rows: Iterable[tuple[str, str]], rules: frozenset[str] = ALL_RULES
+    rows: Iterable[tuple[str, str]],
+    rules: frozenset[str] = ALL_RULES,
+    decisions: BrandDecisions = EMPTY_DECISIONS,
 ) -> BrandDictionary:
     """``rows`` = (title, source_brand) pairs (cleaned titles, invalid brands already blanked)."""
     R = rules
-    invalid = INVALID_BRANDS if "c1" in R else INVALID_BRANDS_PROTO
-    data = [(n, b, alnum(b)) for n, b in rows if b != ""]
-    if "q9" in R:
-        data = [x for x in data if x[2] not in invalid]
+    invalid = (INVALID_BRANDS if "c1" in R else INVALID_BRANDS_PROTO) | decisions.blocked
+    alias_map = dict(decisions.aliases)
+    short_whitelist = set(SHORT_OK) | set(decisions.short_ok)
+    data = []
+    for n, b in rows:
+        if b == "":
+            continue
+        raw_bk = alnum(b)
+        if not raw_bk or raw_bk in invalid:
+            continue
+        bk = alias_map.get(raw_bk, raw_bk)
+        if bk in invalid:
+            continue
+        data.append((n, b, bk))
     minn = 3 if "r3" in R else 5
     cnt: collections.Counter = collections.Counter(bk for _, _, bk in data)
     spell: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
@@ -439,6 +467,7 @@ def build_dictionary(
     disp: dict[str, str] = {}
     surface: dict[str, str] = {}
     protected: set[str] = set()
+    approved_keys: set[str] = set()
     for k in keep:
         d = spell[k].most_common(1)[0][0]
         disp[k] = d
@@ -452,16 +481,54 @@ def build_dictionary(
     if "q3" in R:
         for a in APPROVED_BRANDS:
             k = alnum(a)
+            if k in invalid:
+                continue
             disp[k] = a
-            surface[" ".join(toks(a))] = k
-            protected.add(" ".join(toks(a)))
+            approved_keys.add(k)
+            tok_str = " ".join(toks(a))
+            if tok_str:
+                surface[tok_str] = k
+                protected.add(tok_str)
             surface.setdefault(k, k)
-            if " " not in " ".join(toks(a)):
+            if " " not in tok_str:
                 protected.add(k)
+    # Apply approved brands from DB dictionary (always trusted, never marked ambiguous).
+    for k, display_name in decisions.approved.items():
+        if not k or k in invalid:
+            continue
+        disp[k] = display_name
+        approved_keys.add(k)
+        tok_str = " ".join(toks(display_name))
+        if tok_str:
+            surface[tok_str] = k
+            protected.add(tok_str)
+        surface[k] = k
+        if " " not in tok_str:
+            protected.add(k)
+    # Apply approved brand aliases from DB dictionary.
+    for alias_key, target_key in alias_map.items():
+        if not alias_key or not target_key or alias_key in invalid or target_key in invalid:
+            continue
+        if target_key in decisions.approved:
+            disp.setdefault(target_key, decisions.approved[target_key])
+        if target_key in disp:
+            surface[alias_key] = target_key
+            protected.add(alias_key)
+    for surf, target_key in decisions.alias_surfaces.items():
+        if not surf or not target_key or target_key in invalid:
+            continue
+        if target_key in disp:
+            surface[surf] = target_key
+            protected.add(surf)
     if "c5" in R:
         for alias, k in BRAND_ALIASES.items():
-            if k in disp:
+            if k in disp and k not in invalid:
                 surface[alias] = k
+    # Ensure explicitly blocked keys are never emitted as surface matches.
+    for blocked_key in invalid:
+        disp.pop(blocked_key, None)
+        surface.pop(blocked_key, None)
+        approved_keys.discard(blocked_key)
     ambiguous: set[str] = set()
     if "r3" in R:
         single = {t for t in surface if " " not in t}
@@ -474,13 +541,22 @@ def build_dictionary(
                     if surface[t] != bk:
                         other[t] += 1
         for t in single:
-            if "q3" in R and t in protected:
+            if t in protected:
                 continue
-            if "q5" in R and t in SHORT_OK:
+            if "q5" in R and t in short_whitelist:
                 continue
             if t in COMMON_WORDS or (occ[t] >= 5 and other[t] / occ[t] >= 0.3) or len(t) < 4:
                 ambiguous.add(t)
-    return BrandDictionary(disp, surface, ambiguous, protected, set(SHORT_OK), R)
+    return BrandDictionary(
+        disp,
+        surface,
+        ambiguous,
+        protected,
+        short_whitelist,
+        R,
+        approved_keys,
+        alias_map,
+    )
 
 
 # --------------------------------------------------------------------------- row-level result
@@ -532,15 +608,26 @@ def _core(n: str, b: str, bk: str, R: frozenset[str]) -> str:
     return c
 
 
-def prepare(row: SourceRow, rules: frozenset[str] = ALL_RULES) -> tuple[str, str, str, Parsed]:
+def prepare(
+    row: SourceRow,
+    rules: frozenset[str] = ALL_RULES,
+    decisions: BrandDecisions = EMPTY_DECISIONS,
+) -> tuple[str, str, str, Parsed]:
     """Row-only part: (department, cleaned title, cleaned source brand, parsed title)."""
     dept0 = canonical_department(list(row.categories), row.name)
     title = clean_title(row.name, dept0, rules)
     dept = "Açougue" if ("q4" in rules and dept0 == "Outros" and MEAT.search(title)) else dept0
-    invalid = INVALID_BRANDS if "c1" in rules else INVALID_BRANDS_PROTO
+    invalid = (INVALID_BRANDS if "c1" in rules else INVALID_BRANDS_PROTO) | decisions.blocked
     brand = row.brand
-    if "q9" in rules and alnum(brand) in invalid:
+    raw_bk = alnum(brand)
+    if "q9" in rules and raw_bk in invalid:
         brand = ""
+    elif raw_bk and raw_bk in decisions.aliases:
+        target_bk = decisions.aliases[raw_bk]
+        if target_bk in invalid:
+            brand = ""
+        elif target_bk in decisions.approved:
+            brand = decisions.approved[target_bk]
     return dept, title, brand, parse_title(title, dept, rules)
 
 
@@ -549,17 +636,22 @@ def normalize_row(
     dictionary: BrandDictionary,
     rules: frozenset[str] = ALL_RULES,
     prepared: tuple[str, str, str, Parsed] | None = None,
+    decisions: BrandDecisions = EMPTY_DECISIONS,
 ) -> Normalized:
     R = rules
-    dept, title, brand, p = prepared or prepare(row, R)
+    dept, title, brand, p = prepared or prepare(row, R, decisions)
     generic = "q9" in R and alnum(row.brand) in GENERIC_OK
     flags: list[str] = []
     origin, bk, bn = "none", "", ""
     inferred_all: list[str] = []
     if brand:
-        origin, bk, bn = "source", alnum(brand), brand
-        if "c5" in R and bk in BRAND_ALIASES.values() and bk in dictionary.display:
-            bn = dictionary.display[bk]  # "Lo'r" -> "L'Or"
+        raw_bk = alnum(brand)
+        bk = dictionary.aliases.get(raw_bk, raw_bk)
+        origin, bn = "source", brand
+        if bk in dictionary.display and (
+            bk != raw_bk or ("c5" in R and bk in BRAND_ALIASES.values())
+        ):
+            bn = dictionary.display[bk]  # alias unification & "Lo'r" -> "L'Or"
     else:
         inferred_all = dictionary.find_all(title)
         inf = dictionary.find(title)
@@ -573,7 +665,8 @@ def normalize_row(
             origin, bk, bn = "no_brand_ok", "semmarca", "sem marca (não importa)"
     if "c7" in R and row.retailer in NO_BRAND_FIELD_RETAILERS and not row.brand:
         flags.append("retailer_no_brand_field")
-    core = _core(title, bn if origin != "no_brand_ok" else "", bk, R)
+    strip_brand = f"{bn} {row.brand}".strip() if origin != "no_brand_ok" else ""
+    core = _core(title, strip_brand, bk, R)
     qty = p.pack_qty if p.pack_qty > 0 else p.unit_count
     key = f"{bk}|{core}|{p.size}|{qty}"
     gtin = row.gtin if re.fullmatch(r"\d{8,14}", row.gtin or "") else ""
@@ -595,19 +688,28 @@ def gtin_checksum_ok(g: str) -> bool:
 # --------------------------------------------------------------------------- corpus level
 
 
-def assign_groups(items: Sequence[Normalized], rules: frozenset[str] = ALL_RULES) -> None:
-    """Sets ``group``/``gtin_match``/``key_match`` in place (A1 needs >=2 retailers on the same key/GTIN)."""
+def assign_groups(
+    items: Sequence[Normalized],
+    rules: frozenset[str] = ALL_RULES,
+    approved_brands: frozenset[str] | set[str] = frozenset(),
+) -> None:
+    """Sets ``group``/``gtin_match``/``key_match`` in place.
+
+    A1 requires >=2 retailers on the same key or the same checksum-valid GTIN.
+    An inferred brand explicitly approved in the brand dictionary graduates
+    single-retailer complete items from B1 to A2.
+    """
     kr: dict[str, set[str]] = collections.defaultdict(set)
     gr: dict[str, set[str]] = collections.defaultdict(set)
     for x in items:
         if x.brand_key and x.parsed.size and x.core:
             kr[x.key].add(x.retailer)
-        if x.gtin:
+        if x.gtin and gtin_checksum_ok(x.gtin):
             gr[x.gtin].add(x.retailer)
     q10 = "q10" in rules
     for x in items:
         x.key_match = bool(x.brand_key and x.parsed.size and x.core and len(kr[x.key]) >= 2)
-        x.gtin_match = bool(x.gtin and len(gr[x.gtin]) >= 2)
+        x.gtin_match = bool(x.gtin and gtin_checksum_ok(x.gtin) and len(gr[x.gtin]) >= 2)
         p = x.parsed
         if q10 and x.gtin_match and not x.key_match and p.size_src == "implicit_un":
             x.group = "R"
@@ -615,7 +717,10 @@ def assign_groups(items: Sequence[Normalized], rules: frozenset[str] = ALL_RULES
             x.group = "A1"
         else:
             okk = bool(x.brand_key and p.size and x.core)
-            if okk and not p.conflict and not p.multi and x.brand_origin in ("source", "no_brand_ok"):
+            brand_trusted = x.brand_origin in ("source", "no_brand_ok") or (
+                x.brand_origin == "inferred" and x.brand_key in approved_brands
+            )
+            if okk and not p.conflict and not p.multi and brand_trusted:
                 x.group = "A2"
             elif okk and not p.conflict and not p.multi and x.brand_origin == "inferred":
                 x.group = "B1"
@@ -649,11 +754,18 @@ def _flag_dept_noise(items: Sequence[Normalized]) -> None:
             x.flags.append("dept_noise")
 
 
-def normalize_corpus(rows: Sequence[SourceRow], rules: frozenset[str] = ALL_RULES) -> list[Normalized]:
-    prepared = [prepare(r, rules) for r in rows]
-    dictionary = build_dictionary(((t, b) for _, t, b, _ in prepared), rules)
-    items = [normalize_row(r, dictionary, rules, prep) for r, prep in zip(rows, prepared, strict=True)]
-    assign_groups(items, rules)
+def normalize_corpus(
+    rows: Sequence[SourceRow],
+    rules: frozenset[str] = ALL_RULES,
+    decisions: BrandDecisions = EMPTY_DECISIONS,
+) -> list[Normalized]:
+    prepared = [prepare(r, rules, decisions) for r in rows]
+    dictionary = build_dictionary(((t, b) for _, t, b, _ in prepared), rules, decisions)
+    items = [
+        normalize_row(r, dictionary, rules, prep, decisions)
+        for r, prep in zip(rows, prepared, strict=True)
+    ]
+    assign_groups(items, rules, approved_brands=dictionary.approved_keys)
     for x in items:
         build_canonical_names(x)
     if "c6" in rules:
@@ -689,11 +801,16 @@ def _product_phrase(title: str, brand: str, p: Parsed) -> str:
         t = rx.sub(" ", t)
     for rx in PKG.values():
         t = rx.sub(" ", t)
-    if brand:
-        for tk in sorted(toks(brand), key=len, reverse=True):
-            t = re.sub(r"(?<![A-Za-z0-9])" + re.escape(tk) + r"(?![A-Za-z0-9])", " ", t, flags=re.I)
+    brand_toks = {tk for tk in toks(brand) if len(tk) >= 2} if brand else set()
     t = re.sub(r"[()\[\]|+,;/]", " ", t)
-    words = [w for w in t.split() if fold(w).strip(".'-") not in STOP and not re.fullmatch(r"[\d.,]+", w)]
+    words = []
+    for w in t.split():
+        cleaned = fold(w).strip(".'-")
+        if not cleaned or cleaned in STOP or re.fullmatch(r"[\d.,]+", w):
+            continue
+        if brand_toks and (cleaned in brand_toks or alnum(w) in brand_toks):
+            continue
+        words.append(w)
     return " ".join(words).strip()
 
 
@@ -701,7 +818,8 @@ def build_canonical_names(x: Normalized) -> None:
     """'Produto + Marca + Embalagem + Tamanho + Pack N' and the variant without brand."""
     p = x.parsed
     brand = x.brand_name if x.brand_origin in ("source", "inferred") else ""
-    phrase = _product_phrase(x.title, brand, p) or x.title
+    strip_brand = f"{brand} {x.source_brand}".strip() if brand else ""
+    phrase = _product_phrase(x.title, strip_brand, p) or x.title
     if brand.isupper():
         brand = brand.title()
     pack = f"Pack {x.qty}" if x.qty and x.qty > 1 else ""

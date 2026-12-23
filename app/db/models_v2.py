@@ -213,6 +213,16 @@ class StoreListing(_BigIntId, Base):
     comparison_quantity: Mapped[Decimal | None] = mapped_column(Numeric(14, 3))
     comparison_unit: Mapped[str | None] = mapped_column(String(6), nullable=True)
     unit_price_micros: Mapped[int | None] = mapped_column(BigInteger)
+    # ==== conceito comparável e locks manuais (migração 0022) ====
+    concept_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    concept_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    concept_source: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    identity_locked: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false"
+    )
+    concept_locked: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -407,6 +417,67 @@ class CanonicalProduct(Base):
     retailers: Mapped[int] = mapped_column(Integer)
     min_unit_price_micros: Mapped[int | None] = mapped_column(BigInteger)
     max_unit_price_micros: Mapped[int | None] = mapped_column(BigInteger)
+    refreshed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class CanonicalOverride(_BigIntId, Base):
+    """Decisão/vínculo manual persistente com lock para SKU ou Conceito.
+
+    Permite fixar um ``source_product_id`` (``(source_id, external_id)``) ou
+    uma ``identity_key`` a um SKU canônico ou a um conceito comparável por
+    unidade base. Nunca sobrescreve ``source_products`` nem
+    ``normalized_product_versions``; o lock é respeitado em todo
+    ``canonical-backfill``, ``normalize_retailer`` e ``project_*``.
+    """
+
+    __tablename__ = "canonical_overrides"
+    scope_type: Mapped[str] = mapped_column(String(24))  # source_product|identity_key
+    source_product_id: Mapped[int | None] = mapped_column(
+        ForeignKey("source_products.id"), nullable=True
+    )
+    source_identity_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    override_kind: Mapped[str] = mapped_column(String(16))  # sku|concept
+    target_key: Mapped[str] = mapped_column(Text)
+    target_name: Mapped[str] = mapped_column(Text)
+    target_department: Mapped[str | None] = mapped_column(Text, nullable=True)
+    comparison_unit: Mapped[str | None] = mapped_column(String(6), nullable=True)
+    comparison_quantity: Mapped[Decimal | None] = mapped_column(
+        Numeric(14, 3), nullable=True
+    )
+    locked: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_by: Mapped[str] = mapped_column(
+        String(120), default="manual", server_default="manual"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class CanonicalConcept(Base):
+    """Agregado da visão por conceito comparável: 1 linha por (conceito, unidade)."""
+
+    __tablename__ = "canonical_concepts"
+    concept_key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    comparison_unit: Mapped[str] = mapped_column(String(6), primary_key=True)
+    concept_name: Mapped[str] = mapped_column(Text)
+    department: Mapped[str | None] = mapped_column(Text)
+    concept_source: Mapped[str | None] = mapped_column(String(20))
+    offers: Mapped[int] = mapped_column(Integer)
+    retailers: Mapped[int] = mapped_column(Integer)
+    sku_count: Mapped[int] = mapped_column(Integer)
+    min_unit_price_micros: Mapped[int | None] = mapped_column(BigInteger)
+    max_unit_price_micros: Mapped[int | None] = mapped_column(BigInteger)
+    cheapest_retailer: Mapped[str | None] = mapped_column(Text)
+    cheapest_store: Mapped[str | None] = mapped_column(Text)
+    cheapest_store_region: Mapped[str | None] = mapped_column(Text)
+    cheapest_product_name: Mapped[str | None] = mapped_column(Text)
     refreshed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

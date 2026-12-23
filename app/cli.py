@@ -86,6 +86,7 @@ def main() -> None:
     expire = commands.add_parser("expire-stale-prices")
     expire.add_argument("--days", type=int, default=get_settings().price_expiry_days)
     commands.add_parser("canonical-backfill")
+    commands.add_parser("canonical-project")
     extract = commands.add_parser("extract")
     extract.add_argument("--flyer", required=True)
     extract.add_argument("--strategy")
@@ -233,6 +234,13 @@ def main() -> None:
         print("Canonical backfill:")
         for key, value in result.items():
             print(f"  {key}: {value}")
+        return
+    if args.command == "canonical-project":
+        from app.canonical.project import project_all
+
+        with SessionLocal() as db:
+            projected = project_all(db)
+        print(f"Canonical projection updated {projected} active listings")
         return
     if args.command == "arena-catalog":
         catalog = asyncio.run(ArenaCatalogClient().collect())

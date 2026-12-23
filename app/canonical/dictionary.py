@@ -1,8 +1,8 @@
-"""Brand dictionary screen: list inferred brands and store approve, block, or alias.
+"""Brand dictionary screen & loader: approve, block, or alias brands.
 
-Decisions go to ``brands``, ``brand_aliases`` and ``invalid_brands`` only.
-The normalizer still builds its dictionary from the corpus until its version changes,
-so saving here does not rewrite ``normalized_product_versions``.
+Decisions go to ``brands``, ``brand_aliases`` and ``invalid_brands`` and are
+loaded by the canonical normalizer (``canon-3.1``) on backfill and incremental
+post-collection runs.
 """
 
 from __future__ import annotations
@@ -10,7 +10,13 @@ from __future__ import annotations
 from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
-from app.canonical.normalize import NORMALIZER_VERSION, PIPELINE_VERSION, alnum
+from app.canonical.normalize import (
+    NORMALIZER_VERSION,
+    PIPELINE_VERSION,
+    BrandDecisions,
+    alnum,
+    toks,
+)
 from app.db.models_v2 import Brand, BrandAlias, InvalidBrand
 
 _LIST_SQL = text(
@@ -20,20 +26,12 @@ _LIST_SQL = text(
            count(*)::int AS items,
            count(DISTINCT r.slug)::int AS retailers,
            max(n.brand_origin) AS origin,
-           (SELECT spv.raw_name
-              FROM normalized_product_versions n2
-              JOIN source_product_versions spv ON spv.id = n2.source_product_version_id
-              JOIN source_products sp2
-                ON sp2.current_version_id = spv.id
-               AND sp2.active
-             WHERE n2.brand_key = n.brand_key
-               AND n2.normalizer_version = :v
-               AND n2.pipeline_version = :p
-             LIMIT 1) AS sample
+           min(spv.raw_name) AS sample
       FROM normalized_product_versions n
       JOIN source_products sp
         ON sp.current_version_id = n.source_product_version_id
        AND sp.active
+      JOIN source_product_versions spv ON spv.id = sp.current_version_id
       JOIN catalog_sources cs ON cs.id = sp.source_id
       JOIN retailers r ON r.id = cs.retailer_id
      WHERE n.normalizer_version = :v
@@ -52,6 +50,49 @@ _LIST_SQL = text(
      LIMIT :lim
     """
 )
+
+
+def load_brand_decisions(db: Session) -> BrandDecisions:
+    """Read approved brands, aliases, short whitelists and blocked keys from Postgres."""
+    aliases_rows = db.execute(
+        select(
+            BrandAlias.alias_key,
+            BrandAlias.alias,
+            BrandAlias.status,
+            BrandAlias.short_brand_whitelist,
+            Brand.brand_key,
+            Brand.name,
+        ).join(Brand, Brand.id == BrandAlias.brand_id)
+    ).all()
+    blocked: set[str] = set(db.scalars(select(InvalidBrand.brand_key)).all())
+    approved: dict[str, str] = {}
+    aliases: dict[str, str] = {}
+    alias_surfaces: dict[str, str] = {}
+    short_ok: set[str] = set()
+
+    for row in aliases_rows:
+        if row.status == "blocked":
+            blocked.add(row.alias_key)
+            continue
+        if row.status != "approved":
+            continue
+        approved[row.brand_key] = row.name
+        if row.alias_key != row.brand_key:
+            aliases[row.alias_key] = row.brand_key
+            surf = " ".join(toks(row.alias))
+            if surf:
+                alias_surfaces[surf] = row.brand_key
+        if row.short_brand_whitelist:
+            short_ok.add(row.alias_key)
+            short_ok.add(row.brand_key)
+
+    return BrandDecisions(
+        approved=approved,
+        aliases=aliases,
+        alias_surfaces=alias_surfaces,
+        blocked=frozenset(blocked),
+        short_ok=frozenset(short_ok),
+    )
 
 _COUNT_SQL = text(
     """

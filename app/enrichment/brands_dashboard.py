@@ -83,8 +83,9 @@ td.acts input,.newbrand input{{padding:7px 10px;border:1px solid var(--line);bor
 <p>{_br(data['inferred_total'])} marcas foram só inferidas do título.
 Esta lista mostra {data['shown']}. Aprovar, bloquear e vincular gravam o
 dicionário ({_br(data['decisions'])} decisões salvas). O normalizador
-{escape(data['normalizer_version'])} ainda não lê essas tabelas, então as
-linhas já calculadas ficam como estão.</p></div></section>
+{escape(data['normalizer_version'])} lê essas decisões na normalização
+incremental e no <code>canonical-backfill</code> (marcas aprovadas sobem
+itens de B1 para A2).</p></div></section>
 <div id="msg" class="msg"></div>
 <form class="cat-tools" method="get" action="/catalog/brands">
 <div class="review-search"><input name="q" value="{query}" placeholder="Buscar marca…"></div>

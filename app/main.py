@@ -23,7 +23,36 @@ from app.catalog.dashboard import (
 from app.home import render_home
 from app.catalog.taxonomy import CANONICAL_DEPARTMENTS
 from app.catalog.update_dashboard import render_update_dashboard
-from app.canonical.pages import render_canonical_detail, render_canonical_list
+from app.canonical.coverage import (
+    ORPHAN_REASONS,
+    coverage_scoreboard as canonical_coverage_scoreboard,
+    orphan_products as canonical_orphan_products,
+    search_link_targets as canonical_search_link_targets,
+)
+from app.canonical.overrides import (
+    list_overrides as canonical_list_overrides,
+    revoke_override as canonical_revoke_override,
+    search_source_products as canonical_search_source_products,
+    upsert_override as canonical_upsert_override,
+    upsert_overrides_batch as canonical_upsert_overrides_batch,
+)
+from app.canonical.pages import (
+    render_canonical_detail,
+    render_canonical_list,
+    render_concept_detail,
+    render_concepts_list,
+    render_coverage_page,
+    render_overrides_page,
+)
+from app.catalog.v2.canonical_read import (
+    canonical_concept_offers as v2_canonical_concept_offers,
+)
+from app.catalog.v2.canonical_read import (
+    canonical_concepts as v2_canonical_concepts,
+)
+from app.catalog.v2.canonical_read import (
+    canonical_concepts_stats as v2_canonical_concepts_stats,
+)
 from app.catalog.v2.canonical_read import (
     canonical_offers as v2_canonical_offers,
 )
@@ -1518,16 +1547,19 @@ def canonical_list(
     product: str | None = None,
     department: str | None = None,
     covered: int = 0,
+    min_retailers: int = 1,
     page: int = 1,
     size: int = 50,
     db: Session = Depends(get_db),
 ):
     page_size = min(max(size, 10), 200)
+    min_ret = max(min_retailers, 1)
     total, results = v2_canonical_products(
         db,
         product=product,
         department=department,
         only_covered=covered == 1,
+        min_retailers=min_ret,
         limit=page_size,
         offset=(max(page, 1) - 1) * page_size,
     )
@@ -1542,15 +1574,174 @@ def canonical_list(
         product=product,
         department=department,
         only_covered=covered == 1,
+        min_retailers=min_ret,
     )
 
 
-@app.get("/canonical/{identity_key}", response_class=HTMLResponse, include_in_schema=False)
-def canonical_detail(identity_key: str, db: Session = Depends(get_db)):
-    data = v2_canonical_offers(db, identity_key)
-    if not data["offers"]:
-        raise HTTPException(404, "canonical product not found")
-    return render_canonical_detail(data)
+@app.get("/canonical/coverage", response_class=HTMLResponse, include_in_schema=False)
+def canonical_coverage_page(
+    retailer: str | None = None,
+    department: str | None = None,
+    reason: str = "all",
+    q: str | None = None,
+    page: int = 1,
+    size: int = 25,
+    db: Session = Depends(get_db),
+):
+    valid_reasons = {code for code, _ in ORPHAN_REASONS}
+    chosen_reason = reason if reason in valid_reasons else "all"
+    page_size = min(max(size, 10), 60)
+    scoreboard = _views_get(
+        "coverage_scoreboard", lambda: canonical_coverage_scoreboard(db), db
+    )
+    orphans = canonical_orphan_products(
+        db,
+        retailer=retailer or None,
+        department=department or None,
+        reason=chosen_reason,
+        query=q or None,
+        page=max(page, 1),
+        page_size=page_size,
+    )
+    return render_coverage_page(
+        scoreboard=scoreboard,
+        orphans=orphans,
+        retailer=retailer or None,
+        department=department or None,
+        reason=chosen_reason,
+        query=q or None,
+        reasons=ORPHAN_REASONS,
+    )
+
+
+@app.get("/canonical/api/coverage")
+def canonical_api_coverage(
+    retailer: str | None = None,
+    department: str | None = None,
+    reason: str = "all",
+    q: str | None = None,
+    page: int = 1,
+    size: int = 25,
+    db: Session = Depends(get_db),
+):
+    scoreboard = _views_get(
+        "coverage_scoreboard", lambda: canonical_coverage_scoreboard(db), db
+    )
+    orphans = canonical_orphan_products(
+        db,
+        retailer=retailer or None,
+        department=department or None,
+        reason=reason,
+        query=q or None,
+        page=max(page, 1),
+        page_size=min(max(size, 1), 60),
+    )
+    return {"scoreboard": scoreboard, "orphans": orphans}
+
+
+@app.get("/canonical/api/coverage/targets")
+def canonical_api_coverage_targets(
+    q: str | None = None,
+    retailer: str | None = None,
+    department: str | None = None,
+    exclude_identity_key: str | None = None,
+    limit: int = 15,
+    db: Session = Depends(get_db),
+):
+    return {
+        "targets": canonical_search_link_targets(
+            db,
+            query=q or None,
+            retailer=retailer or None,
+            department=department or None,
+            exclude_identity_key=exclude_identity_key or None,
+            limit=min(max(limit, 1), 50),
+        )
+    }
+
+
+@app.get("/canonical/api/products/pick")
+def canonical_api_pick_source_products(
+    q: str | None = None,
+    retailer: str | None = None,
+    department: str | None = None,
+    limit: int = 15,
+    db: Session = Depends(get_db),
+):
+    return {
+        "products": canonical_search_source_products(
+            db,
+            query=q or None,
+            retailer=retailer or None,
+            department=department or None,
+            limit=min(max(limit, 1), 40),
+        )
+    }
+
+
+@app.get("/canonical/overrides", response_class=HTMLResponse, include_in_schema=False)
+def canonical_overrides_page(
+    kind: str | None = None,
+    q: str | None = None,
+    db: Session = Depends(get_db),
+):
+    rows = canonical_list_overrides(db, override_kind=kind, query=q)
+    return render_overrides_page(rows, kind_filter=kind, query=q, retailers=RETAILERS)
+
+
+@app.get("/canonical/api/overrides")
+def canonical_api_list_overrides(
+    kind: str | None = None,
+    q: str | None = None,
+    include_inactive: int = 0,
+    limit: int = 200,
+    db: Session = Depends(get_db),
+):
+    return {
+        "overrides": canonical_list_overrides(
+            db,
+            override_kind=kind,
+            query=q,
+            include_inactive=include_inactive == 1,
+            limit=min(max(limit, 1), 500),
+        )
+    }
+
+
+@app.post("/canonical/api/overrides")
+def canonical_api_upsert_override(payload: dict, db: Session = Depends(get_db)):
+    try:
+        result = canonical_upsert_override(db, payload)
+    except ValueError as exc:
+        raise HTTPException(400, detail=str(exc)) from exc
+    with _VIEWS_LOCK:
+        _VIEWS_CACHE.pop("canonical_stats", None)
+        _VIEWS_CACHE.pop("coverage_scoreboard", None)
+    return result
+
+
+@app.post("/canonical/api/overrides/batch")
+def canonical_api_upsert_overrides_batch(payload: dict, db: Session = Depends(get_db)):
+    items = payload.get("items")
+    try:
+        result = canonical_upsert_overrides_batch(db, items if isinstance(items, list) else [])
+    except ValueError as exc:
+        raise HTTPException(400, detail=str(exc)) from exc
+    with _VIEWS_LOCK:
+        _VIEWS_CACHE.pop("canonical_stats", None)
+        _VIEWS_CACHE.pop("coverage_scoreboard", None)
+    return result
+
+
+@app.delete("/canonical/api/overrides/{override_id}")
+def canonical_api_revoke_override(override_id: int, db: Session = Depends(get_db)):
+    result = canonical_revoke_override(db, override_id)
+    if result is None:
+        raise HTTPException(404, detail="override não encontrado")
+    with _VIEWS_LOCK:
+        _VIEWS_CACHE.pop("canonical_stats", None)
+        _VIEWS_CACHE.pop("coverage_scoreboard", None)
+    return result
 
 
 @app.get("/canonical/api/products")
@@ -1558,6 +1749,7 @@ def canonical_api_products(
     product: str | None = None,
     department: str | None = None,
     covered: int = 0,
+    min_retailers: int = 1,
     limit: int = 100,
     offset: int = 0,
     db: Session = Depends(get_db),
@@ -1567,6 +1759,7 @@ def canonical_api_products(
         product=product,
         department=department,
         only_covered=covered == 1,
+        min_retailers=max(min_retailers, 1),
         limit=min(max(limit, 1), 500),
         offset=max(offset, 0),
     )
@@ -1581,6 +1774,101 @@ def canonical_api_product(identity_key: str, db: Session = Depends(get_db)):
 @app.get("/canonical/api/stats")
 def canonical_stats_api(db: Session = Depends(get_db)):
     return v2_canonical_stats(db)
+
+
+@app.get("/canonical/{identity_key}", response_class=HTMLResponse, include_in_schema=False)
+def canonical_detail(
+    identity_key: str,
+    all_stores: int = 0,
+    db: Session = Depends(get_db),
+):
+    data = v2_canonical_offers(db, identity_key)
+    if not data["offers"]:
+        raise HTTPException(404, "canonical product not found")
+    return render_canonical_detail(data, show_all_stores=all_stores == 1)
+
+
+@app.get("/concepts", response_class=HTMLResponse, include_in_schema=False)
+def concepts_list_page(
+    q: str | None = None,
+    department: str | None = None,
+    unit: str | None = None,
+    min_retailers: int = 1,
+    page: int = 1,
+    size: int = 50,
+    db: Session = Depends(get_db),
+):
+    page_size = min(max(size, 10), 200)
+    min_ret = max(min_retailers, 1)
+    total, results = v2_canonical_concepts(
+        db,
+        query=q,
+        department=department,
+        unit=unit or None,
+        min_retailers=min_ret,
+        limit=page_size,
+        offset=(max(page, 1) - 1) * page_size,
+    )
+    stats = v2_canonical_concepts_stats(db)
+    total_pages = max(1, ((total or 0) + page_size - 1) // page_size)
+    return render_concepts_list(
+        stats=stats,
+        results=results,
+        total_results=total or 0,
+        page=min(max(page, 1), total_pages),
+        page_size=page_size,
+        query=q,
+        department=department,
+        unit=unit or None,
+        min_retailers=min_ret,
+    )
+
+
+@app.get("/concepts/api/list")
+def concepts_api_list(
+    q: str | None = None,
+    department: str | None = None,
+    unit: str | None = None,
+    min_retailers: int = 1,
+    limit: int = 100,
+    offset: int = 0,
+    db: Session = Depends(get_db),
+):
+    total, results = v2_canonical_concepts(
+        db,
+        query=q,
+        department=department,
+        unit=unit or None,
+        min_retailers=max(min_retailers, 1),
+        limit=min(max(limit, 1), 500),
+        offset=max(offset, 0),
+    )
+    return {"total": total, "results": results}
+
+
+@app.get("/concepts/api/{concept_key}")
+def concepts_api_detail(
+    concept_key: str,
+    unit: str | None = None,
+    limit: int = 200,
+    db: Session = Depends(get_db),
+):
+    return v2_canonical_concept_offers(
+        db, concept_key, unit=unit or None, limit=min(max(limit, 1), 500)
+    )
+
+
+@app.get("/concepts/{concept_key}", response_class=HTMLResponse, include_in_schema=False)
+def concept_detail_page(
+    concept_key: str,
+    unit: str | None = None,
+    all_stores: int = 0,
+    db: Session = Depends(get_db),
+):
+    data = v2_canonical_concept_offers(db, concept_key, unit=unit or None)
+    if not data["offers"]:
+        raise HTTPException(404, "concept not found")
+    return render_concept_detail(data, show_all_stores=all_stores == 1)
 
 
 @app.get("/catalog/legacy", response_class=HTMLResponse, include_in_schema=False)

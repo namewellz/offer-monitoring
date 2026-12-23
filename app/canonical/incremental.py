@@ -18,6 +18,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.canonical.backfill import batches, load_current_rows, to_record
+from app.canonical.dictionary import load_brand_decisions
 from app.canonical.normalize import (
     NORMALIZER_VERSION,
     PIPELINE_VERSION,
@@ -76,7 +77,8 @@ def normalize_retailer(
             "dry_run": dry_run,
             "normalizer_version": NORMALIZER_VERSION,
         }
-    items = normalize_corpus(load_current_rows(db))
+    decisions = load_brand_decisions(db)
+    items = normalize_corpus(load_current_rows(db), decisions=decisions)
     todo = rows_to_insert(items, pending)
     inserted = 0
     projected = 0

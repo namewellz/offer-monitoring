@@ -91,7 +91,7 @@ def test_brands_page_lists_a_candidate_and_escapes_the_name() -> None:
     assert "data-name='Fest &lt;Lar&gt;'" in html
     assert "Bloquear" in html
     assert "Vincular" in html
-    assert "ainda não lê essas tabelas" in html
+    assert "lê essas decisões" in html
 
 
 def test_review_queue_links_the_group_and_lists_a_product() -> None:

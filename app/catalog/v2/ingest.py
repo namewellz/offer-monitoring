@@ -711,10 +711,12 @@ def ingest_catalog_v2(
         listing.last_seen_run_id = run.id
 
         # Read model: produto + loja/rede copiados aqui para a tela nunca precisar
-        # de join. O departamento vem da versão (calculado na criação da versão).
-        listing.department = version.department or canonical_department(
-            version.raw_categories, version.raw_name
-        )
+        # de join. O departamento vem da versão (calculado na criação da versão),
+        # preservando o departamento quando houver override manual bloqueado.
+        if not (listing.identity_locked or listing.concept_locked) or not listing.department:
+            listing.department = version.department or canonical_department(
+                version.raw_categories, version.raw_name
+            )
         listing.product_external_id = product.external_id
         listing.product_name = version.raw_name
         listing.product_brand = version.raw_brand

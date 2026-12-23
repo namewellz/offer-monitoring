@@ -18,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from app.canonical.dictionary import load_brand_decisions
 from app.canonical.normalize import (
     ALL_RULES,
     GROUPS,
@@ -111,8 +112,13 @@ def count_groups(items: list[Normalized]) -> dict[str, int]:
 
 def run_backfill(db: Session, *, dry_run: bool = False, limit: int | None = None, batch_size: int = 2000, log=print) -> dict:
     rows = load_current_rows(db)
-    log(f"loaded {len(rows)} current source_product_versions")
-    items = normalize_corpus(rows, ALL_RULES)
+    decisions = load_brand_decisions(db)
+    log(
+        f"loaded {len(rows)} current source_product_versions "
+        f"(brand decisions: {len(decisions.approved)} approved, "
+        f"{len(decisions.aliases)} aliases, {len(decisions.blocked)} blocked)"
+    )
+    items = normalize_corpus(rows, ALL_RULES, decisions=decisions)
     groups = count_groups(items)
     log(f"normalized corpus: {groups}")
     todo = items[:limit] if limit else items

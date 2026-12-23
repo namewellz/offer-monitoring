@@ -64,6 +64,13 @@ td.price .pkg{display:block;font-size:10.5px;color:var(--muted);font-weight:600;
 .mgroup-head .mcount{color:var(--muted);font-size:12px;font-weight:600;margin-left:6px}
 .mgroup-head .msub{font-size:16px;font-weight:800;color:var(--green)}
 .mgroup .sli-table{border:0;border-radius:0;box-shadow:none;margin:0}
+.hero-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.export-dlg{border:1px solid var(--line);border-radius:14px;padding:16px;width:min(680px,92vw);box-shadow:var(--shadow);background:#fff}
+.export-dlg::backdrop{background:rgba(0,0,0,.45)}
+.export-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.export-head b{font-size:16px;color:var(--green)}
+.export-dlg textarea{width:100%;height:300px;resize:vertical;border:1px solid var(--line);border-radius:10px;padding:10px;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#fafcfb;color:#1c2b25;white-space:pre;box-sizing:border-box}
+.export-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:10px;flex-wrap:wrap}
 @media(max-width:720px){.sli-table,.sli-table tbody,.sli-table tr,.sli-table td{display:block}.sli-table thead{display:none}.sli-table td{border-bottom:1px solid #eef2f0;padding:8px 12px}}
 """
 
@@ -240,9 +247,11 @@ def render_builder(
         + "<section class='hero'><div><span class='eyebrow'>Lista de compras</span>"
         f"<h1>{escape(name)}</h1>"
         "<p>Fonte padrão: <b>mais barata</b>. Troque a origem item a item e ajuste a "
-        "quantidade direto na linha. Só entram preços confirmados na coleta das "
-        "últimas 48 horas — a data de cada coleta aparece embaixo do item.</p></div>"
-        "<a class='page-button' href='/shopping-lists'>← listas</a></section>"
+        "quantidade direto na linha.</p></div>"
+        "<div class='hero-actions'>"
+        "<button type='button' class='page-button' id='btnExport' "
+        "style='background:var(--green);color:#fff'>📋 Exportar texto</button>"
+        "<a class='page-button' href='/shopping-lists'>← listas</a></div></section>"
         + viewseg
         + table
         + empty
@@ -258,9 +267,23 @@ def render_builder(
         "placeholder='Buscar produto…'></div>"
         "<span class='hint' id='hint'></span></div>"
         "<div class='pick' id='pick' style='display:none'></div></div>"
+        + _export_dialog()
     )
-    return _page(f"Lista: {name}", inner) + _script(
-        payload_rows, list_items, list_id, catalog_pending=catalog_pending
+    return _page(f"Lista: {name}", inner) + _script(payload_rows, list_items, list_id, catalog_pending)
+
+
+def _export_dialog() -> str:
+    return (
+        "<dialog id='exportDlg' class='export-dlg'>"
+        "<div class='export-head'><b>Texto para WhatsApp</b>"
+        "<button type='button' id='exportClose' class='del' title='Fechar'>×</button></div>"
+        "<textarea id='exportText' readonly spellcheck='false'></textarea>"
+        "<div class='export-actions'>"
+        "<button type='button' id='exportCopy' class='page-button'>Copiar</button>"
+        "<a id='exportWa' class='page-button' style='background:var(--green);color:#fff' "
+        "target='_blank' rel='noopener' href='#'>Enviar no WhatsApp</a>"
+        "<button type='button' id='exportClose2' class='page-button'>Fechar</button>"
+        "</div></dialog>"
     )
 
 
@@ -274,6 +297,7 @@ def _item_row(it: dict[str, Any], row_map: dict[str, Any]) -> str:
     dept = (info or {}).get("department") or department
 
     chosen = it["retailer"] if it["retailer"] else None
+    saved_retailer = it.get("retailer") or ""
     detail = ""
     if not sources:
         select_opts = '<option value="">—</option>'
@@ -299,8 +323,7 @@ def _item_row(it: dict[str, Any], row_map: dict[str, Any]) -> str:
     qty_s = f"{qty:g}"
     unit_html = _unit_html(dept, it["category"], unit, label, row_map)
     return (
-        "<tr class='sli' data-id='" + str(it["id"]) + "'"
-        f" data-retailer=\"{escape(it['retailer'] or '')}\">"
+        "<tr class='sli' data-id='" + str(it["id"]) + "' data-retailer=\"" + escape(saved_retailer) + "\">"
         f"<td><input type='hidden' class='deptv' value=\"{escape(dept)}\">"
         f"<input type='hidden' class='cat' value=\"{escape(it['category'])}\">"
         f"<input type='hidden' class='formv' value=\"{escape(it['form'])}\">"
@@ -327,29 +350,12 @@ def _script(
 (function(){
   const LIST_ID = @@LIST_ID@@;
   const ROWS = @@ROWS@@;
-  const CATALOG_PENDING = @@PENDING@@;
-  const LABEL = {'arena-atacado':'Arena','goodbom':'GoodBom','atacadao':'Atacadão','savegnago':'Savegnago','davitta':'Davitta','assai':'Assaí','tenda':'Tenda','sao-vicente':'São Vicente','max-atacadista':'Max','dalben':'Dalben','spani':'Spani','pague-menos':'Pague Menos'};
+  const ITEMS = @@ITEMS@@;
+  const CATALOG_PENDING = @@CATALOG_PENDING@@;
+  const LABEL = {'arena-atacado':'Arena','goodbom':'GoodBom','atacadao':'Atacadão','savegnago':'Savegnago','davitta':'Davitta','assai':'Assaí','tenda':'Tenda','sao-vicente':'São Vicente','max-atacadista':'Max'};
   const fmt = v => 'R$ ' + Number(v).toLocaleString('pt-BR', {minimumFractionDigits:2, maximumFractionDigits:2});
   const key = (d,c,f) => d + '|' + c + '|' + f;
   const label = s => LABEL[s] || s;
-  // Data/hora da coleta que confirmou o preço (ISO -> "dd/mm às HH:MM").
-  const fmtWhen = iso => {
-    if (!iso) return '';
-    const d = new Date(iso);
-    if (isNaN(d)) return '';
-    const p = n => String(n).padStart(2, '0');
-    return p(d.getDate()) + '/' + p(d.getMonth() + 1) + ' às ' + p(d.getHours()) + ':' + p(d.getMinutes());
-  };
-  // Idade do preço em horas: verde quando < 12h, cinza até 48h, alerta depois.
-  const fmtAge = iso => {
-    if (!iso) return '';
-    const d = new Date(iso);
-    if (isNaN(d)) return '';
-    const h = (Date.now() - d.getTime()) / 3600000;
-    if (h < 1) return 'agora';
-    if (h < 24) return 'há ' + Math.floor(h) + 'h';
-    return 'há ' + Math.floor(h / 24) + 'd';
-  };
   const UT = {'kg':'kg','L':'litro','un':'unidade','pacote':'pacote','embalagem':'embalagem'};
   const lineTitle = (d,lab,u) => d === 'Açougue' ? (lab + ' · ' + u) : ('por ' + (UT[u] || u));
   const TP = {'kg':'Kilo','L':'Litro','un':'Unidade','pacote':'Pacote','caixa':'Caixa','embalagem':'Embalagem'};
@@ -400,6 +406,22 @@ def _script(
     const t = fold(search.value.trim());
     if (!t && deptSel.value === 'all') { pick.style.display = 'none'; pick.innerHTML = ''; hint.textContent = ''; return; }
     ensureCatalog(renderPick);
+  }
+  function refreshItems() {
+    const byId = {};
+    for (const it of ITEMS) byId[it.id] = it;
+    for (const tr of [...document.querySelectorAll('#items tr.sli')]) {
+      const src = byId[tr.dataset.id];
+      if (!src) continue;
+      const it = Object.assign({}, src);
+      it.qty = parseFloat(tr.querySelector('input.qty').value) || it.qty || 1;
+      it.note = tr.querySelector('input.note').value || it.note || '';
+      const nt = makeRow(it);
+      tr.replaceWith(nt);
+      bindRow(nt);
+    }
+    if (marketView) renderGrouped();
+    compute();
   }
 
   function renderPick() {
@@ -500,14 +522,11 @@ def _script(
     if (sources.length && !sources.some(s => s.slug === chosen)) chosen = sources[0].slug;
     const opts = sources.map(s =>
       '<option value="' + esc(s.slug) + '"' + (s.slug === chosen ? ' selected' : '') + '>' +
-      esc(label(s.slug)) + ' — ' + fmt(s.price) + '/' + unit +
-      (s.store ? ' · ' + esc(s.store) : '') +
-      (s.confirmed ? ' · ' + esc(fmtAge(s.confirmed)) : '') + '</option>'
+      esc(label(s.slug)) + ' — ' + fmt(s.price) + '/' + unit + '</option>'
     ).join('') || '<option value="">—</option>';
     const base = sources.find(s => s.slug === chosen) || sources[0];
     const detParts = [];
     if (base && base.store) detParts.push(esc(base.store));
-    if (base && base.confirmed) detParts.push('coletado ' + esc(fmtWhen(base.confirmed)) + ' (' + esc(fmtAge(base.confirmed)) + ')');
     if (base && base.sample) detParts.push(esc(base.sample));
     const qty = parseFloat(it.qty) || 1;
     let unitHtml = "<span class='uni'>" + esc(lineTitle(dept, lab, unit)) + "</span>";
@@ -558,11 +577,7 @@ def _script(
         compute();
       } catch (e) { this.disabled = false; }
     });
-    tr.querySelector('select.src').addEventListener('change', function(){
-      persist(id, {retailer: this.value});
-      if (marketView) renderGrouped();
-      compute();
-    });
+    tr.querySelector('select.src').addEventListener('change', function(){ persist(id, {retailer: this.value}); if (marketView) renderGrouped(); compute(); });
     tr.querySelector('input.qty').addEventListener('input', function(){
       const s = (this.value || '').trim();
       if (s === '') return;                      // permite apagar para digitar
@@ -674,11 +689,8 @@ def _script(
       totalmin += (info.sources[0] ? info.sources[0].price : 0) * qty;
       const det = tr.querySelector('.detail');
       if (det) {
-        // Único lugar que monta o detalhe da origem: loja, quando o preço foi
-        // confirmado e o nome que o varejista usa para o produto.
         const parts = [];
         if (src && src.store) parts.push(src.store);
-        if (src && src.confirmed) parts.push('coletado ' + fmtWhen(src.confirmed) + ' (' + fmtAge(src.confirmed) + ')');
         if (src && src.sample) parts.push(src.sample);
         det.textContent = parts.join(' · ');
       }
@@ -724,42 +736,92 @@ def _script(
       });
     } catch (e) {}
   }
-  for (const tr of [...document.querySelectorAll('#items tr.sli')]) bindRow(tr);
-  // Cache do catálogo ainda frio no servidor: a página saiu sem preços; busca o
-  // catálogo pelo mesmo endpoint da busca e redesenha as linhas da lista.
-  function hydrateRows() {
-    for (const tr of [...document.querySelectorAll('#items tr.sli, #grouped tr.sli')]) {
+  // ---- Exportar texto (WhatsApp) ----
+  const exportDlg = document.getElementById('exportDlg');
+  const exportText = document.getElementById('exportText');
+  const exportWa = document.getElementById('exportWa');
+  function buildExportText() {
+    const rows = [...document.querySelectorAll('#items tr.sli, #grouped tr.sli')];
+    const listName = ((document.querySelector('.hero h1') || {}).textContent || '').trim() || 'Lista de compras';
+    const dateStr = new Date().toLocaleDateString('pt-BR');
+    const markets = {};
+    const order = [];
+    let grandTotal = 0;
+    for (const tr of rows) {
+      const d = tr.querySelector('.deptv').value;
+      const c = tr.querySelector('.cat').value;
+      const f = tr.querySelector('.formv').value;
+      const info = ROWS[key(d, c, f)];
       const sel = tr.querySelector('select.src');
-      const note = tr.querySelector('input.note');
-      const it = {
-        id: tr.dataset.id,
-        department: tr.querySelector('.deptv').value,
-        category: tr.querySelector('.cat').value,
-        form: tr.querySelector('.formv').value,
-        retailer: (sel && sel.value) || tr.dataset.retailer || '',
-        qty: tr.querySelector('input.qty').value,
-      };
-      const nt = makeRow(it);
-      nt.dataset.retailer = tr.dataset.retailer || '';
-      nt.querySelector('input.note').value = note ? note.value : '';
-      tr.replaceWith(nt);
-      bindRow(nt);
+      const slug = sel ? (sel.value || '_none') : '_none';
+      const src = info ? (info.sources.find(s => s.slug === slug) || info.sources[0]) : null;
+      const qty = parseFloat(tr.querySelector('input.qty').value) || 1;
+      const note = (tr.querySelector('input.note') || {}).value || '';
+      const unit = info ? info.unit : 'kg';
+      const price = src ? src.price : 0;
+      const sub = price * qty;
+      grandTotal += sub;
+      const marketName = (slug === '_none' || slug === '') ? 'Sem mercado' : label(slug);
+      if (!markets[marketName]) { markets[marketName] = {items: [], total: 0}; order.push(marketName); }
+      const qtyTxt = String(qty).replace('.', ',');
+      let line = '• ' + c;
+      if (d === 'Açougue' && info && info.label) line += ' (' + info.label + ')';
+      line += ' — ' + qtyTxt + ' ' + unit + ' x ' + fmt(price) + ' = ' + fmt(sub);
+      if (note) line += ' [obs: ' + note + ']';
+      if (src && (src.store || src.sample)) line += '\\n  ' + [src.store, src.sample].filter(Boolean).join(' · ');
+      markets[marketName].items.push(line);
+      markets[marketName].total += sub;
     }
-    if (marketView) renderGrouped();
-    compute();
-    if (hint && hint.textContent === 'Carregando produtos…') hint.textContent = '';
+    order.sort((a, b) => a === 'Sem mercado' ? 1 : (b === 'Sem mercado' ? -1 : a.localeCompare(b, 'pt-BR')));
+    const out = [];
+    out.push('🛒 *' + listName + '*');
+    out.push('_Lista de compras · ' + dateStr + '_');
+    out.push('');
+    if (!order.length) {
+      out.push('Nenhum item na lista.');
+    } else {
+      for (const m of order) {
+        const g = markets[m];
+        out.push('🏪 *' + m + '* — ' + g.items.length + (g.items.length === 1 ? ' item' : ' itens') + ' — ' + fmt(g.total));
+        for (const ln of g.items) out.push(ln);
+        out.push('');
+      }
+      out.push('💵 *Total estimado: ' + fmt(grandTotal) + '*');
+    }
+    return out.join('\\n');
   }
-  if (CATALOG_PENDING && document.querySelector('#items tr.sli')) ensureCatalog(hydrateRows);
+  function openExport() {
+    const text = buildExportText();
+    exportText.value = text;
+    exportWa.href = 'https://api.whatsapp.com/send?text=' + encodeURIComponent(text);
+    if (exportDlg.showModal) exportDlg.showModal(); else exportDlg.setAttribute('open', '');
+  }
+  function closeExport() { if (exportDlg.close) exportDlg.close(); else exportDlg.removeAttribute('open'); }
+  document.getElementById('btnExport').addEventListener('click', openExport);
+  document.getElementById('exportClose').addEventListener('click', closeExport);
+  document.getElementById('exportClose2').addEventListener('click', closeExport);
+  const exportCopyBtn = document.getElementById('exportCopy');
+  exportCopyBtn.addEventListener('click', async function(){
+    try { await navigator.clipboard.writeText(exportText.value); }
+    catch (e) { exportText.select(); try { document.execCommand('copy'); } catch (e2) {} }
+    exportCopyBtn.textContent = 'Copiado ✓';
+    setTimeout(() => { exportCopyBtn.textContent = 'Copiar'; }, 1500);
+  });
+  exportDlg.addEventListener('click', function(e){ if (e.target === exportDlg) closeExport(); });
+  for (const tr of [...document.querySelectorAll('#items tr.sli')]) bindRow(tr);
   if (btnFlat && btnMarket && groupedEl) {
     btnFlat.addEventListener('click', () => setView('flat'));
     btnMarket.addEventListener('click', () => setView('market'));
   }
-  compute();
-  renderPick();
+  if (CATALOG_PENDING) ensureCatalog(refreshItems);
+  else { compute(); renderPick(); }
 })();
 </script>"""
+    items_json = json.dumps(list_items, ensure_ascii=False)
+    pending_json = "true" if catalog_pending else "false"
     return (
         template.replace("@@LIST_ID@@", str(list_id))
-        .replace("@@PENDING@@", "true" if catalog_pending else "false")
         .replace("@@ROWS@@", rows_json)
+        .replace("@@ITEMS@@", items_json)
+        .replace("@@CATALOG_PENDING@@", pending_json)
     )

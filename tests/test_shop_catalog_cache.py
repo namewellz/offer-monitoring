@@ -188,3 +188,6 @@ def test_builder_pending_flag_renders_without_catalog():
     assert 'data-retailer="dalben"' in html
     assert "@@" not in html
     assert "const CATALOG_PENDING = false;" in render_builder("L", 4, {}, [])
+    # Regression guard: JS string literals must not contain raw newlines from Python \n.
+    assert "out.join('\\n')" in html
+    assert "line += '\\n  '" in html

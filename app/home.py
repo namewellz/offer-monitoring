@@ -71,21 +71,29 @@ SECTIONS: list[dict[str, Any]] = [
     },
     {
         "title": "Onde comprar",
-        "subtitle": "Compare o mesmo produto entre as lojas (identidade canônica)",
+        "subtitle": "Compare o mesmo SKU exato ou por conceito comparável (R$/kg · R$/L · R$/un)",
         "cards": [
             {
-                "icon": "�",
-                "title": "Lista canônica",
-                "text": "O mesmo produto entre redes, comparado por R$/kg, R$/L ou R$/un.",
+                "icon": "⚖️",
+                "title": "Lista canônica (SKUs)",
+                "text": "Mesmo produto exato (GTIN / A1+A2) entre redes, comparado por R$/kg, R$/L ou R$/un.",
                 "href": "/canonical",
                 "primary": True,
             },
             {
-                "icon": "�🍎",
+                "icon": "🎯",
+                "title": "Por conceito (R$/kg · R$/L)",
+                "text": "Perguntas genéricas sem marca fixa (ex.: peito de frango mais barato, banana prata).",
+                "href": "/concepts",
+                "primary": True,
+            },
+            {
+                "icon": "🍎",
                 "title": "Hortifrúti",
                 "text": "Frutas, verduras e legumes por identidade (ex.: Maçã Fuji).",
                 "href": "/catalog/produce-prices",
-            },            {
+            },
+            {
                 "icon": "🥩",
                 "title": "Açougue (cortes)",
                 "text": "Comparativo de cortes por quilo entre as lojas.",
@@ -101,19 +109,32 @@ SECTIONS: list[dict[str, Any]] = [
     },
     {
         "title": "Revisão & Categorias",
-        "subtitle": "Ferramentas de conferência e organização do catálogo",
+        "subtitle": "Ferramentas de conferência, cobertura de cruzamento, marcas e vínculos manuais",
         "cards": [
+            {
+                "icon": "🔗",
+                "title": "Cobertura & Órfãos",
+                "text": "Veja o % cruzado por rede, filtre produtos sem par e vincule permanentemente em 1 clique.",
+                "href": "/canonical/coverage",
+                "primary": True,
+            },
+            {
+                "icon": "🔒",
+                "title": "Vínculos manuais (lock)",
+                "text": "Tabelona manual de overrides para fixar SKU ou Conceito sem perder em reprocessamentos.",
+                "href": "/canonical/overrides",
+            },
+            {
+                "icon": "🏷️",
+                "title": "Dicionário de marcas",
+                "text": "Aprove, bloqueie ou crie apelidos — lido automaticamente pelo normalizador canon-3.1.",
+                "href": "/catalog/brands",
+            },
             {
                 "icon": "🗂️",
                 "title": "Categorias",
                 "text": "Navegue pelas categorias e produtos classificados.",
                 "href": "/catalog/categories",
-            },
-            {
-                "icon": "🏷️",
-                "title": "Dicionário de marcas",
-                "text": "Aprove, bloqueie ou crie apelidos. A decisão fica guardada para a próxima versão do normalizador.",
-                "href": "/catalog/brands",
             },
             {
                 "icon": "🔬",
@@ -217,9 +238,11 @@ def render_home(db: Any) -> str:
 <header class="topbar"><div class="inner">
 <a class="brand" href="/"><span class="mark">OM</span><span>Offer Monitor<small>Preços & Compras</small></span></a>
 <nav class="nav">
-<a href="/catalog">Catálogo</a><a href="/canonical">Lista canônica</a><a href="/catalog/brands">Marcas</a><a href="/shopping-lists">Lista de compras</a>
-<a href="/catalog/produce-prices">Hortifrúti</a><a href="/catalog/cuts">Açougue</a>
-<a href="/catalog/updates">Atualizações</a></nav></div></header>
+<a href="/catalog">Catálogo</a><a href="/canonical">SKUs</a><a href="/concepts">Conceitos</a>
+<a href="/canonical/coverage">Cobertura</a>
+<a href="/canonical/overrides">Overrides</a><a href="/catalog/brands">Marcas</a>
+<a href="/shopping-lists">Lista de compras</a><a href="/catalog/produce-prices">Hortifrúti</a>
+<a href="/catalog/cuts">Açougue</a><a href="/catalog/updates">Atualizações</a></nav></div></header>
 <section class="hero"><div class="inner">
 <h1>Monitor de Preços</h1>
 <p>Consulte preços, compare o mesmo produto entre supermercados e monte sua

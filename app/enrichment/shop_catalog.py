@@ -152,8 +152,14 @@ def _butcher_lines(db: Any, rows: Rows | None = None) -> list[dict[str, Any]]:
     return lines
 
 
-def _generic_lines(db: Any, rows: Rows | None = None) -> list[dict[str, Any]]:
-    """Per-unit price lines for every department except Açougue (one pass)."""
+def _generic_lines(
+    db: Any,
+    rows: Rows | None = None,
+    *,
+    exclude_butcher: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Per-unit price lines for every department (plus Açougue items skipped by meat parser)."""
+    excluded_depts = ("Hortifruti",) if exclude_butcher is not None else ("Açougue", "Hortifruti")
     accepts = db.execute(
         select(
             LlmClassification.source_product_id,
@@ -161,7 +167,7 @@ def _generic_lines(db: Any, rows: Rows | None = None) -> list[dict[str, Any]]:
             LlmClassification.line_key,
         ).where(
             LlmClassification.decision == "accept",
-            LlmClassification.department.notin_(("Açougue", "Hortifruti")),
+            LlmClassification.department.notin_(excluded_depts),
         )
     ).all()
     overrides = {
@@ -176,7 +182,10 @@ def _generic_lines(db: Any, rows: Rows | None = None) -> list[dict[str, Any]]:
     }
     pid_info: dict[int, tuple[str, str]] = {}
     for pid, dept, label in accepts:
-        pid_info[int(pid)] = (dept, overrides.get((dept, label), label))
+        canon = overrides.get((dept, label), label)
+        if dept == "Açougue" and exclude_butcher and _fold(canon) in exclude_butcher:
+            continue
+        pid_info[int(pid)] = (dept, canon)
     pids = set(pid_info)
     if rows is not None:
         db.rollback()  # sessão própria do refresh: não segura transação no laço
@@ -476,7 +485,13 @@ def _shared_rows(db: Any) -> list[tuple[Any, ...]]:
 
 def _compute_lines(db: Any) -> list[dict[str, Any]]:
     rows = _shared_rows(db)
-    return _butcher_lines(db, rows) + _produce_lines(db, rows) + _generic_lines(db, rows)
+    butcher = _butcher_lines(db, rows)
+    butcher_cats = {_fold(line["category"]) for line in butcher}
+    return (
+        butcher
+        + _produce_lines(db, rows)
+        + _generic_lines(db, rows, exclude_butcher=butcher_cats)
+    )
 
 
 def _is_fresh(entry: dict[str, Any] | None) -> bool:

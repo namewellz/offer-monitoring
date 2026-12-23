@@ -13,8 +13,8 @@ def _item(version_id: int) -> SimpleNamespace:
     return SimpleNamespace(id=version_id)
 
 
-def test_canonical_flag_defaults_off() -> None:
-    assert Settings.model_fields["canonical_enabled"].default is False
+def test_canonical_flag_defaults_on() -> None:
+    assert Settings.model_fields["canonical_enabled"].default is True
 
 
 def test_only_pending_versions_are_inserted() -> None:
