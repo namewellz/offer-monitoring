@@ -73,7 +73,7 @@ def _number(value: Any) -> float | None:
 
 def parse_product(raw: dict[str, Any], category: str) -> ArenaProduct:
     price = raw.get("price") or {}
-    default = price.get("defaultPrice") or {}
+    default = price.get("defaultPrice") or price
     sales = default.get("sales") or {}
     listed = default.get("list") or {}
     difference = default.get("priceDiff") or {}
